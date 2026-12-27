@@ -1,6 +1,7 @@
 package com.aim.core.sdk
 
 import com.aim.core.common.AimError
+import com.aim.core.model.ConversationIds
 import com.aim.core.model.RetainedGroup
 import com.aim.core.sdk.event.AimSdkEvent
 import com.aim.core.storage.SessionVault
@@ -39,13 +40,15 @@ class ConversationRepositoryLocalTest {
     private val imApi = mockk<ImApi>()
     private val userApi = mockk<UserApi>()
 
+    private fun cid(peer: String) = ConversationIds.direct(peer, uid)
+
     private fun conversation(id: String, pinned: Boolean, time: Long) = AIMConversation(
         conversationID = id,
         conversationType = 1,
         showName = id,
         unreadCount = 0,
         faceURL = "",
-        userID = id.removePrefix("si_").substringBefore("_$uid"),
+        userID = ConversationIds.peerOf(id, uid),
         groupID = "",
         recvMsgOpt = 0,
         isPinned = pinned,
@@ -57,9 +60,9 @@ class ConversationRepositoryLocalTest {
     private fun repository(
         currentUser: String = uid,
         conversations: List<AIMConversation> = listOf(
-            conversation("si_peer_a_$uid", pinned = false, time = 300),
-            conversation("si_peer_b_$uid", pinned = true, time = 100),
-            conversation("si_peer_c_$uid", pinned = false, time = 200),
+            conversation(cid("peer_a"), pinned = false, time = 300),
+            conversation(cid("peer_b"), pinned = true, time = 100),
+            conversation(cid("peer_c"), pinned = false, time = 200),
         ),
     ): ConversationRepository {
         every { sdk.currentUserID() } returns currentUser
@@ -93,10 +96,10 @@ class ConversationRepositoryLocalTest {
         delay(150)
         val items = repo.state.value.items
         assertEquals("会话必须来自 SDK 的 im.conversations()", 3, items.size)
-        assertEquals("置顶会话必须排第一", "si_peer_b_$uid", items.first().conversationID)
+        assertEquals("置顶会话必须排第一", cid("peer_b"), items.first().conversationID)
         assertEquals(
             "其余按最后消息时间倒序",
-            listOf("si_peer_a_$uid", "si_peer_c_$uid"),
+            listOf(cid("peer_a"), cid("peer_c")),
             items.drop(1).map { it.conversationID },
         )
         assertFalse(repo.state.value.loading)
@@ -136,10 +139,11 @@ class ConversationRepositoryLocalTest {
 
         val other = "u_other"
         every { sdk.currentUserID() } returns other
-        coEvery { imApi.conversations() } returns listOf(conversation("si_peer_x_$other", pinned = false, time = 10))
+        val otherCid = ConversationIds.direct("peer_x", other)
+        coEvery { imApi.conversations() } returns listOf(conversation(otherCid, pinned = false, time = 10))
         repo.refresh()
         delay(150)
         assertEquals("换账号后只应显示新账号的会话", 1, repo.state.value.items.size)
-        assertEquals("si_peer_x_$other", repo.state.value.items.first().conversationID)
+        assertEquals(otherCid, repo.state.value.items.first().conversationID)
     }
 }

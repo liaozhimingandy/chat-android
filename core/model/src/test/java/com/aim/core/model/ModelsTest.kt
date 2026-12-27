@@ -9,7 +9,7 @@ class ModelsTest {
     @Test fun directConversationIdIsOrderIndependent() {
         assertEquals(ConversationIds.direct("b", "a"), ConversationIds.direct("a", "b"))
         val id = ConversationIds.direct("alice", "bob")
-        assertEquals("si_alice_bob", id)
+        assertEquals("si_alice" + ConversationIds.SEP + "bob", id)
         assertEquals("bob", ConversationIds.peerOf(id, "alice"))
         assertEquals("alice", ConversationIds.peerOf(id, "bob"))
         assertFalse(ConversationIds.isGroup(id))
@@ -52,7 +52,7 @@ class ModelsTest {
 
     @Test fun singleChatPeerIdParsesUserIdsContainingUnderscore() {
         val conversationID = ConversationIds.direct("demo_probe_d", "probe_d_u_local_b")
-        assertEquals("si_demo_probe_d_probe_d_u_local_b", conversationID)
+        assertEquals("si_demo_probe_d" + ConversationIds.SEP + "probe_d_u_local_b", conversationID)
         assertEquals("probe_d_u_local_b", ConversationIds.peerOf(conversationID, "demo_probe_d"))
         assertEquals("demo_probe_d", ConversationIds.peerOf(conversationID, "probe_d_u_local_b"))
     }

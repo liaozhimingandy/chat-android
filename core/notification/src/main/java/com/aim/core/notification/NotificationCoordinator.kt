@@ -105,7 +105,8 @@ class NotificationCoordinator @Inject constructor(
         val preview = settings.notificationPreviewEnabled.first()
 
         val convID = conversationIdOf(event, me)
-        if (convID.isBlank() || convID == "si_$me") return@withLock
+        // 过滤掉"给自己"的会话（AIM ID Standard 1.1：si_<a>$<b>，自己与自己会得到 si_me$me）。
+        if (convID.isBlank() || convID == ConversationIds.direct(me, me)) return@withLock
         // The conversation currently visible in the foreground suppresses duplicate alerts.
         if (AimAppState.appInForeground && AimAppState.currentConversationID == convID) return@withLock
 

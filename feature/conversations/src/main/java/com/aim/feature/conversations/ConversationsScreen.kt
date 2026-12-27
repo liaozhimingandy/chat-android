@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.aim.core.common.AimFormat
+import com.aim.core.model.AimTeamAccount
 import com.aim.core.common.NetworkStatus
 import com.aim.core.design.components.AimAvatar
 import com.aim.core.design.components.AimAvatarBadge
@@ -656,7 +659,10 @@ private fun ConversationRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 群名可以留空（未设置），列表里运行时回退成「群聊」，不把人数写进名称
-        val displayTitle = item.title.ifBlank { if (item.isGroup) "群聊" else "用户" }
+        // AIM 团队是正式单聊会话（si_），不是本地 n_ 系统通知伪会话，这里按 user_id 识别官方身份。
+        val isAimTeam = AimTeamAccount.isAimTeam(item.peerID)
+        val displayTitle = if (isAimTeam) AimTeamAccount.DISPLAY_NAME
+        else item.title.ifBlank { if (item.isGroup) "群聊" else "用户" }
         // 未读角标微信式压在头像右上角：普通会话显示数字（>99 为 99+），
         // 免打扰会话/手动标为未读只显示一个小红点，不显示数字。
         val badgeCount = if (item.manualUnread && item.unreadCount == 0) 1 else item.unreadCount
@@ -666,7 +672,20 @@ private fun ConversationRow(
             modifier = Modifier.size(50.dp),
             badgeDotOnly = badgeDotOnly,
         ) {
-            if (item.isSystem) {
+            if (isAimTeam) {
+                // 官方账号头像：品牌蓝底 + 认证标识，不依赖对方上传头像。
+                Box(
+                    Modifier.size(50.dp).clip(CircleShape).background(AimColor.BrandPrimary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Rounded.Verified,
+                        contentDescription = "AIM 官方账号",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            } else if (item.isSystem) {
                 Box(
                     Modifier.size(50.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
@@ -744,3 +763,5 @@ private fun connectionColor(state: SdkConnectionState) = when (state) {
     SdkConnectionState.DISCONNECTED -> AimColor.Danger
     else -> AimColor.InkSecondary
 }
+
+

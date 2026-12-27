@@ -1,11 +1,10 @@
 6cfe181599311c2146fe0c279f7f2b2512f8c1ee7c3a5f3877e2f8afe77aa8e5  ./abi-headers/arm64-v8a/aim_unified.h
 9ea022651ab3ea2b3cd1c6f1183a26e45fb79d87e7540361b063d551cb11dad5  ./abi-headers/armeabi-v7a/aim_unified.h
 6cfe181599311c2146fe0c279f7f2b2512f8c1ee7c3a5f3877e2f8afe77aa8e5  ./abi-headers/x86_64/aim_unified.h
-ceb8518bee13281566ea3ca15662863d02eb03f8519953acddc2a4350d0f8f3f  ./aim-sdk-release.aar
-658dbfde49665502809bf1dd584557930417ffa9d67a064d335706a9f250c251  ./build-info.json
+e1aefe1942509c2b819b45f5e722c705c37057f55a163b5bcdea5d5bc7f54e92  ./aim-sdk-release.aar
 6cfe181599311c2146fe0c279f7f2b2512f8c1ee7c3a5f3877e2f8afe77aa8e5  ./jniLibs/arm64-v8a/libaim_sdk.h
-d0c86ab04f1f86ce61f7cc9a9481e6b419875c6ffe66fa3f9bce879c0265fa49  ./jniLibs/arm64-v8a/libaim_sdk.so
+8b2a9304d971f1e81ea77d4ff0fa76f4a324ef940f64f9b974e254e404b251ea  ./jniLibs/arm64-v8a/libaim_sdk.so
 9ea022651ab3ea2b3cd1c6f1183a26e45fb79d87e7540361b063d551cb11dad5  ./jniLibs/armeabi-v7a/libaim_sdk.h
-bdcd343a95a07d8edd9bd82d8e9b6646583ee85e45b1f084cffaa44cb22a223c  ./jniLibs/armeabi-v7a/libaim_sdk.so
+1d432d4ce346f24ef5b3135112cd667dd5c8ef23ffc4f0e5e00244f7b6aa8a82  ./jniLibs/armeabi-v7a/libaim_sdk.so
 6cfe181599311c2146fe0c279f7f2b2512f8c1ee7c3a5f3877e2f8afe77aa8e5  ./jniLibs/x86_64/libaim_sdk.h
-7ec0ebe7a0f25be70ea0f0ee628bc18c23b0a5e83a7eb79502e7e0296db48ab5  ./jniLibs/x86_64/libaim_sdk.so
+65053d9cc618598c98d8abe53b634cf485c23bb2c73445e7d940b23e1394671d  ./jniLibs/x86_64/libaim_sdk.so

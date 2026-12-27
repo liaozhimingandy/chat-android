@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Settings
@@ -47,7 +46,6 @@ fun ProfileScreen(
     onOpenCallHistory: () -> Unit,
     onOpenScan: () -> Unit,
     onOpenStickerMarket: () -> Unit = {},
-    onOpenStickerManage: () -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel(),
 ) {
     val s by viewModel.state.collectAsState()
@@ -89,10 +87,10 @@ fun ProfileScreen(
             )
         }
 
+        // 「表情管理」已收进表情市场（右上角 Tune 按钮），我的页只保留一个入口。
         AimSettingsGroup(
             items = listOf(
                 AimSettingItem(Icons.Rounded.EmojiEmotions, "表情市场", onClick = onOpenStickerMarket),
-                AimSettingItem(Icons.Rounded.Collections, "表情管理", onClick = onOpenStickerManage),
             ),
         )
         Spacer(Modifier.height(12.dp))

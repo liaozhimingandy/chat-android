@@ -569,6 +569,8 @@ private fun MainNavigation(
                     },
                     onOpenStickerMarket = { navController.navigate("sticker/market") },
                     onOpenStickerManage = { navController.navigate("sticker/manage") },
+                    // AIM 团队会话右上角「账号与安全」：进入既有真实安全设置页（登录设备、密码等）。
+                    onOpenAccountSecurity = { navController.navigate("settings/account") },
                 )
             }
             composable(
@@ -731,7 +733,6 @@ private fun MainTabs(
                         onOpenCallHistory = onOpenCallHistory,
                         onOpenScan = onOpenScan,
                         onOpenStickerMarket = onOpenStickerMarket,
-                        onOpenStickerManage = onOpenStickerManage,
                     )
                 }
             }
@@ -863,3 +864,4 @@ private fun tabIcon(tab: MainTab): androidx.compose.ui.graphics.vector.ImageVect
     MainTab.DISCOVERY -> Icons.Rounded.Explore
     MainTab.PROFILE -> Icons.Rounded.Person
 }
+

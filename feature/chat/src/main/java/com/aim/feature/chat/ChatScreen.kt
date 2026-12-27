@@ -146,6 +146,7 @@ import com.aim.core.design.components.AimTextField
 import com.aim.core.design.components.AimTopBar
 import com.aim.core.design.theme.AimColor
 import com.aim.core.design.theme.AimShapes
+import com.aim.core.model.AimTeamAccount
 import com.aim.core.model.ChatMessage
 import com.aim.core.model.GroupMember
 import com.aim.core.model.MentionElem
@@ -179,6 +180,8 @@ fun ChatScreen(
     onOpenUser: (userID: String) -> Unit = {},
     onOpenStickerMarket: () -> Unit = {},
     onOpenStickerManage: () -> Unit = {},
+    /** 官方系统账号会话里的「账号与安全」入口，跳到真实设置页。 */
+    onOpenAccountSecurity: () -> Unit = {},
     viewModel: ChatViewModel = hiltViewModel(),
 ) {
     val s by viewModel.state.collectAsState()
@@ -364,7 +367,9 @@ fun ChatScreen(
                 }
             } else {
                 AimTopBar(
-                    title = s.title.ifBlank { if (s.isGroup) "群聊" else "聊天" }.let { t ->
+                    // 官方系统账号：标题与副标题固定使用官方身份，不跟随本地备注/昵称。
+                    title = if (AimTeamAccount.isAimTeam(s.peerID)) AimTeamAccount.DISPLAY_NAME
+                    else s.title.ifBlank { if (s.isGroup) "群聊" else "聊天" }.let { t ->
                         // 群人数尾巴单独排版：群名过长被截断时，「(N)」仍完整显示（对齐微信）
                         if (s.isGroup && s.memberCount > 0) t.removeSuffix("(${s.memberCount})").removeSuffix("（${s.memberCount}）") else t
                     },
@@ -372,6 +377,10 @@ fun ChatScreen(
                         if (s.title.contains("（${s.memberCount}）")) "（${s.memberCount}）" else "(${s.memberCount})"
                     } else null,
                     subtitle = buildString {
+                        if (AimTeamAccount.isAimTeam(s.peerID)) {
+                            append(AimTeamAccount.DESCRIPTION)
+                            return@buildString
+                        }
                         // 人数已经写进标题「群名（N）」，副标题只补充状态，避免重复
                         if (s.isGroup) {
                             if (s.groupKicked) append("你已被移出群聊")
@@ -383,7 +392,13 @@ fun ChatScreen(
                     }.ifBlank { null },
                     onBack = onBack,
                     actions = {
-                        if (s.isGroup) {
+                        // 官方系统账号不参与通话/普通好友操作：隐藏所有会在系统账号上失败的入口。
+                        if (AimTeamAccount.isAimTeam(s.peerID)) {
+                            // 通知会话里只保留一个「账号与安全」入口，直达真实页面。
+                            IconButton(onClick = { onOpenAccountSecurity() }) {
+                                Icon(Icons.Rounded.Info, contentDescription = "账号与安全")
+                            }
+                        } else if (s.isGroup) {
                             // 群解散后不能再发起群通话，入口直接不出现（与微信一致）
                             if (!s.groupDissolved) {
                                 IconButton(onClick = { onStartGroupCall(s.peerID, false) }) { Icon(Icons.Rounded.Call, contentDescription = "群语音通话") }
@@ -1840,3 +1855,5 @@ private fun saveImageToGallery(
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { onDone(ok) }
     }
 }
+
+

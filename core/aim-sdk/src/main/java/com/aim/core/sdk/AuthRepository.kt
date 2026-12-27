@@ -3,6 +3,7 @@ package com.aim.core.sdk
 import android.app.Activity
 
 import com.aim.core.common.AimError
+import com.aim.core.common.AimFormat
 import com.aim.core.common.NetworkStatus
 import com.aim.core.common.AimVoicePlayer
 import com.aim.core.model.AimDevice
@@ -575,10 +576,10 @@ class AuthRepository @Inject constructor(
             appVersion = "",
             requestedAt = res.createdAt,
             // 服务端只给到期时间点，这里换算成剩余秒数，供倒计时使用。
-            expiresIn = runCatching {
-                val expiresAt = java.time.OffsetDateTime.parse(res.expiresAt)
-                (expiresAt.toInstant().toEpochMilli() - System.currentTimeMillis()) / 1000
-            }.getOrDefault(0L).coerceAtLeast(0L),
+            // 注意：minSdk 24 上没有 java.time（API 26+），必须走 AimFormat 的 SimpleDateFormat 兜底解析，
+            // 否则在 Android 7.x 上扫码倒计时会因 NoClassDefFoundError 恒为 0。
+            expiresIn = ((AimFormat.parseIsoMillis(res.expiresAt) - System.currentTimeMillis()) / 1000)
+                .coerceAtLeast(0L),
         )
     }
 

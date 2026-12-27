@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  core:notification 里 NotificationHelper 直接调用 NotificationManagerCompat.notify，
+  需要 POST_NOTIFICATIONS（Android 13+ 运行时权限）。此前只有 app 模块声明了该权限，
+  库模块自身 lint 判定为 MissingPermission（2 处 Error）。在库模块声明一次，构建时
+  合并进 App 清单；运行时申请逻辑仍在 app 侧，权限语义不变。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+</manifest>

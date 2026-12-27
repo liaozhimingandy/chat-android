@@ -125,36 +125,47 @@ data class ServerConfig(
     val brokerUrl: String,
 )
 
+/**
+ * AIM ID Standard 1.1 的会话 ID 规则，必须与服务端 pkg/common/convid、
+ * SDK Core pkg/utils/convid.go 完全一致：
+ *
+ * - 单聊：`si_<较小的 user_id>$<较大的 user_id>`
+ * - 群聊：`sg_<group_id>`（group_id 自带 `g_` 前缀）
+ *
+ * 1.0 用 "_" 拼接，user_id 自带的 "u_" 会和分隔符撞车（`si_u_A_u_B` 无法切开），
+ * 因此改成 "$"。分隔符不能用 "."：本地库按 `im_message_<conversationID>` 建表，
+ * GORM 会把表名里的 "." 当 schema 分隔符。
+ */
 object ConversationIds {
+    const val SEP = "$"
+
     fun direct(a: String, b: String): String {
         val pair = listOf(a, b).sorted()
-        return "si_${pair[0]}_${pair[1]}"
+        return "si_${pair[0]}$SEP${pair[1]}"
     }
 
     fun group(groupID: String): String = "sg_$groupID"
 
-    fun isGroup(conversationID: String): Boolean = conversationID.startsWith("sg_")
+    fun isGroup(conversationID: String): Boolean = conversationID.startsWith("sg_") ||
+        conversationID.startsWith("g_")
 
+    /** 解析单聊会话的对方；非 1.1 格式返回空，调用方应改用会话记录里的 peerID。 */
     fun peerOf(conversationID: String, me: String): String {
         if (!conversationID.startsWith("si_")) return ""
-        val rest = conversationID.removePrefix("si_")
-        if (me.isNotBlank()) {
-            // User IDs may contain '_' (e.g. demo_probe_d / probe_d_u_local_b), so match the
-            // known self ID as a whole token before falling back to a fixed split.
-            if (rest.startsWith("${me}_")) return rest.removePrefix("${me}_")
-            if (rest.endsWith("_$me")) return rest.removeSuffix("_$me")
-        }
-        val names = rest.split("_", limit = 2)
-        return when {
-            names.size < 2 -> ""
-            names[0] == me -> names[1]
-            names[1] == me -> names[0]
-            else -> names.getOrElse(1) { "" }
+        val parts = conversationID.removePrefix("si_").split(SEP, limit = 2)
+        if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return ""
+        return when (me) {
+            parts[0] -> parts[1]
+            parts[1] -> parts[0]
+            else -> ""
         }
     }
 
-    fun groupIdOf(conversationID: String): String =
-        if (isGroup(conversationID)) conversationID.removePrefix("sg_") else ""
+    fun groupIdOf(conversationID: String): String = when {
+        conversationID.startsWith("sg_") -> conversationID.removePrefix("sg_")
+        conversationID.startsWith("g_") -> conversationID.removePrefix("g_")
+        else -> ""
+    }
 }
 
 data class ConversationItem(

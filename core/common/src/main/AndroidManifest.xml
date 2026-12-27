@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  core:common 里 NetworkStatus 直接使用 ConnectivityManager 的
+  registerDefaultNetworkCallback / getActiveNetwork / getNetworkCapabilities，
+  这些调用需要 ACCESS_NETWORK_STATE。此前只有 app 模块声明了该权限，库模块自身
+  lint 判定为 MissingPermission（3 处 Error）。在库模块声明一次，构建时合并进
+  App 清单，权限语义不变（仍是普通权限，无运行时授权）。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+</manifest>
