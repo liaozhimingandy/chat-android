@@ -110,7 +110,11 @@ class ContactsViewModel @Inject constructor(
             groupRepo.refresh()
         }
     }
-    fun setTab(t: ContactsTab) { tab.value = t; message.value = null; error.value = null }
+    fun setTab(t: ContactsTab) {
+        tab.value = t; message.value = null; error.value = null
+        // 切换好友/申请标签时主动向服务端校准一次，避免推送丢失或他在线端操作后本机列表停留旧状态
+        if (t == ContactsTab.FRIENDS || t == ContactsTab.REQUESTS) refresh()
+    }
     fun setQuery(q: String) { query.value = q }
     fun clearMessage() { message.value = null; error.value = null }
 
