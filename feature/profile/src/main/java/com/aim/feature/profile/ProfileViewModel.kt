@@ -110,12 +110,6 @@ class ProfileViewModel @Inject constructor(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ProfileUiState())
 
-    init {
-        refreshAccounts()
-        refreshSdkVersion()
-        loadUserName()
-    }
-
     fun refreshAccounts() { accounts.value = runCatching { vault.sessions() }.getOrDefault(emptyList()) }
     fun refreshSdkVersion() {
         viewModelScope.launch { sdkVersion.value = runCatching { sdk.sdkCoreVersion() }.getOrDefault(com.aim.core.sdk.AimSdkManager.FALLBACK_SDK_CORE_VERSION) }
