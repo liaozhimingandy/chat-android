@@ -470,6 +470,24 @@ fun ChatScreen(
         }
 
         val listFocusManager = LocalFocusManager.current
+        // 通话记录点击重拨（微信效果）：按记录里的语音/视频类型重新发起；群聊走群通话入口，
+        // 官方系统账号、已解散群聊或空目标不响应。
+        val onCallRecordClick: ((MessageBody.CallRecord) -> Unit)? =
+            if (s.peerID.isNotBlank() && !AimTeamAccount.isAimTeam(s.peerID) && !(s.isGroup && s.groupDissolved)) {
+                { body ->
+                    listFocusManager.clearFocus()
+                    viewModel.closeInputPanels()
+                    if (s.isGroup) {
+                        onStartGroupCall(s.peerID, body.video)
+                    } else if (body.video) {
+                        onStartVideoCall(s.peerID)
+                    } else {
+                        onStartVoiceCall(s.peerID)
+                    }
+                }
+            } else {
+                null
+            }
         // 消息列表视口高度：键盘弹出 / 表情面板展开都会把这块压小，
         // 此时若停在底部附近就重新贴到底部，保证最新消息始终露在输入框上方（微信行为）。
         var viewportHeight by remember(s.conversationID) { mutableIntStateOf(0) }
@@ -584,6 +602,7 @@ fun ChatScreen(
                                                 },
                                                 onDownloadFile = viewModel::downloadFile,
                                                 onImageClick = { previewImage = msg to it },
+                                                onCallRecordClick = onCallRecordClick,
                                                 // 微信行为：点谁的头像就进谁的资料页，自己则是「我的资料」
                                                 onAvatarClick = { uid -> if (uid.isNotBlank()) onOpenUser(uid) },
                                                 onExpandText = { sender, text -> fullText = sender to text },

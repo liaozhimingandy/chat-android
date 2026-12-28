@@ -118,6 +118,8 @@ fun ChatMessageRow(
     onAvatarClick: ((String) -> Unit)? = null,
     /** 点击气泡内 @ 片段（成员资料 / @所有人 提示） */
     onMentionClick: ((MentionElem) -> Unit)? = null,
+    /** 点击通话记录气泡：按原通话类型重新发起语音/视频通话（与微信一致）。 */
+    onCallRecordClick: ((MessageBody.CallRecord) -> Unit)? = null,
     /** 长文本“更多”入口：(发送者名称, 全文内容) */
     onExpandText: ((String, String) -> Unit)? = null,
     /** 单聊对方标题，用于服务端没带 senderNickname 的消息（如通话记录）兜底头像/名字，避免露出用户 ID */
@@ -167,6 +169,9 @@ fun ChatMessageRow(
             else -> message.sendID
         }
     }
+    val callClickHandler = onCallRecordClick
+    val callRecordClick: (() -> Unit)? =
+        if (body is MessageBody.CallRecord && callClickHandler != null) ({ callClickHandler(body) }) else null
     AimMessageBubble(
         isMine = isMine,
         avatarName = senderLabel,
@@ -186,6 +191,7 @@ fun ChatMessageRow(
         // 长按气泡还能在菜单里继续操作，气泡区域保持干净。
         footerContent = null,
         onLongClick = { onLongClick(message) },
+        onClick = callRecordClick,
         onAvatarClick = if (onAvatarClick != null && message.sendID.isNotBlank()) ({ onAvatarClick(message.sendID) }) else null,
     ) {
         val expand: (String, Boolean) -> Unit = { text, mine ->

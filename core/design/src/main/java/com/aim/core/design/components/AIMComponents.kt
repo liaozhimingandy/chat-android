@@ -862,6 +862,8 @@ fun AimMessageBubble(
     leadingStatus: (@Composable () -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     onAvatarClick: (() -> Unit)? = null,
+    /** 气泡点击（如通话记录点击重新发起通话）；默认消费点击但不触发动作。 */
+    onClick: (() -> Unit)? = null,
     /** 图片/视频等自带圆角的内容使用裸内容模式：不加气泡底色与内边距，避免图片四周出现气泡色空隙。 */
     bareContent: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
@@ -951,7 +953,7 @@ fun AimMessageBubble(
                             }
                         }
                     }
-                    .combinedClickable(onClick = {}),
+                    .combinedClickable(onClick = { onClick?.invoke() }),
             ) {
                 Column(
                     Modifier.padding(
