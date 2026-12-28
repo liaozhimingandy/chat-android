@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.SystemClock
+import android.util.Log
 
 /**
  * Central audio player for the two shipped WAV assets:
@@ -16,6 +17,7 @@ import android.os.SystemClock
  * All playback is gated by real resources; when an asset is missing nothing is mocked or faked.
  */
 object AimSoundPlayer {
+    private const val TAG = "AimSoundPlayer"
     private const val MESSAGE_DEBOUNCE_MS = 700L
 
     @Volatile
@@ -102,6 +104,44 @@ object AimSoundPlayer {
     }
 
     /**
+     * Whether the device currently suppresses audible ringtones: silent / vibrate mode, ring
+     * volume at zero, or system Do-Not-Disturb (interruption filter) active.
+     */
+    fun isRingSuppressed(context: Context): Boolean {
+        val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val ringerMode = runCatching { am.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL)
+        if (ringerMode != AudioManager.RINGER_MODE_NORMAL) return true
+        val ringVolume = runCatching { am.getStreamVolume(AudioManager.STREAM_RING) }.getOrDefault(1)
+        if (ringVolume <= 0) return true
+        val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        val filter = runCatching { nm?.currentInterruptionFilter }.getOrNull()
+        if (filter != null && filter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL &&
+            filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        ) {
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Starts the outgoing-call ringback tone (same live.wav as the incoming ringtone) for the
+     * caller while waiting for the callee to answer. Device silent / vibrate mode, zero ring
+     * volume and Do-Not-Disturb suppress it ("除非静音了"). Duplicate calls are ignored.
+     * @return true when playback is active (or already active) for this call.
+     */
+    @Synchronized
+    fun startOutgoingRing(callID: String): Boolean {
+        if (callID.isBlank()) return false
+        val context = contextOrNull() ?: return false
+        if (isRingSuppressed(context)) {
+            if (ringCallID == callID) stopIncomingRingInternal()
+            return false
+        }
+        startIncomingRing(callID)
+        return ringCallID == callID && (ringPlayer != null || ringPreparing)
+    }
+
+    /**
      * Starts live.wav looping for an incoming call. Duplicate events for the same call_id are ignored.
      * @return true when playback was started or already active for this call.
      */
@@ -116,22 +156,25 @@ object AimSoundPlayer {
 
         ringCallID = callID
         requestRingAudioFocus(context)
-        val player = runCatching { MediaPlayer.create(context, resId) }.getOrNull()
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        // 在 create 时注入 AudioAttributes，避免 prepare 之后再设置导致部分机型抛 IllegalStateException。
+        val player = runCatching {
+            MediaPlayer.create(context, resId, attrs, AudioManager.AUDIO_SESSION_ID_GENERATE)
+        }.getOrNull()
         if (player == null) {
+            Log.w(TAG, "ring create failed call=$callID res=$resId")
             ringCallID = null
             abandonRingAudioFocus(context)
             return
         }
         runCatching {
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build(),
-            )
             player.isLooping = true
             player.setVolume(1f, 1f)
-            player.setOnErrorListener { mp, _, _ ->
+            player.setOnErrorListener { mp, what, extra ->
+                Log.w(TAG, "ring player error call=$callID what=$what extra=$extra")
                 synchronized(this@AimSoundPlayer) {
                     if (ringPlayer === mp) {
                         ringPlayer = null
@@ -144,8 +187,10 @@ object AimSoundPlayer {
             }
             ringPlayer = player
             ringPreparing = false
-            runCatching { player.start() }
+            player.start()
+            Log.i(TAG, "ring started call=$callID playing=${runCatching { player.isPlaying }.getOrDefault(false)} focus=$hasAudioFocus")
         }.onFailure {
+            Log.w(TAG, "ring start failed call=$callID", it)
             ringPlayer = null
             ringCallID = null
             ringPreparing = false

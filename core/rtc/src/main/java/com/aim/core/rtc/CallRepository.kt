@@ -31,6 +31,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -133,6 +134,14 @@ class CallRepository @Inject constructor(
     private var cameraRetryCallID: String = ""
     private var cameraRetryCount: Int = 0
 
+    /** 主叫等待接听期间播放回铃音的 call_id；null 表示当前没有回铃音。 */
+    @Volatile
+    private var ringbackCallID: String? = null
+    @Volatile
+    private var notificationsEnabled: Boolean = true
+    @Volatile
+    private var dndEnabled: Boolean = false
+
     private val finalizedCallIDs = Collections.synchronizedSet(LinkedHashSet<String>())
     private val recordedCallIDs = Collections.synchronizedSet(LinkedHashSet<String>())
     private val dismissedIncomingCallIDs = Collections.synchronizedSet(LinkedHashSet<String>())
@@ -160,6 +169,15 @@ class CallRepository @Inject constructor(
                     else -> Unit
                 }
             }
+        }
+        // 主叫回铃音受「新消息通知 / 免打扰」开关约束（系统静音/振动由 AimSoundPlayer 判断）。
+        scope.launch {
+            combine(settings.notificationsEnabled, settings.dndEnabled) { n, d -> n to d }
+                .collect { (n, d) ->
+                    notificationsEnabled = n
+                    dndEnabled = d
+                    syncRingback()
+                }
         }
         scope.launch {
             sdk.events.collect { event ->
@@ -234,9 +252,32 @@ class CallRepository @Inject constructor(
                     roomCollectorJob?.cancel()
                     roomCollectorJob = null
                 }
+                syncRingback()
                 delay(350)
             }
         }
+    }
+
+    /**
+     * 主叫回铃音：发起单聊/群聊通话后、对方接听前循环播放 live.wav；
+     * 对方接听（accepted）、挂断、拒接、超时、离开或账号切换时立即停止。
+     * 是否可听由 AimSoundPlayer 判断（手机静音/振动、铃声音量 0、勿扰模式不响）。
+     */
+    private fun syncRingback() {
+        val active = _state.value.active
+        val want = active?.takeIf {
+            it.outgoing && !it.accepted && !it.phase.isTerminal && it.callID.isNotBlank()
+        }?.callID
+        if (want == null) {
+            ringbackCallID?.let { AimSoundPlayer.stopIncomingRing(it) }
+            ringbackCallID = null
+            return
+        }
+        if (want != ringbackCallID) {
+            ringbackCallID?.let { AimSoundPlayer.stopIncomingRing(it) }
+            ringbackCallID = want
+        }
+        if (notificationsEnabled && !dndEnabled) AimSoundPlayer.startOutgoingRing(want)
     }
 
     private fun isAcceptedEvent(type: String): Boolean =
@@ -312,6 +353,8 @@ class CallRepository @Inject constructor(
         val active = _state.value.active
         if (active?.callID == callID) {
             updateActiveIfNotTerminal { it.copy(accepted = true, answeredAt = it.answeredAt, businessStateName = it.businessStateName.ifBlank { "accepted" }) }
+            // 对方已接听：主叫侧回铃音立即停止。
+            syncRingback()
             syncMediaSnapshot()
         }
         runCatching { reconcileActive() }
@@ -319,6 +362,7 @@ class CallRepository @Inject constructor(
 
     private suspend fun onTerminalEvent(groupCall: Boolean, callID: String, reason: String, failed: Boolean) {
         AimSoundPlayer.stopIncomingRing(callID)
+        if (ringbackCallID == callID) ringbackCallID = null
         val cur = _state.value
         if (cur.incoming?.callID == callID) {
             _state.update { s -> if (s.incoming?.callID == callID) s.copy(incoming = null) else s }
@@ -340,7 +384,7 @@ class CallRepository @Inject constructor(
             val participants = runCatching { participantsFor(active.groupID, active.callID) }.getOrNull()
             updateActiveIfNotTerminal { a ->
                 if (a.callID != active.callID) a else a.copy(
-                    accepted = a.accepted || server.businessState == 1,
+                    accepted = a.accepted || server.startedAt > 0,
                     businessStateName = server.businessStateName,
                     participants = participants ?: a.participants,
                     localAudioEnabled = server.localAudioEnabled,
@@ -616,7 +660,7 @@ class CallRepository @Inject constructor(
         }
         val participants = runCatching { participantsFor(call.groupID, call.callID) }
             .getOrDefault(emptyList())
-        val accepted = forceAccepted || call.businessState == 1 || call.startedAt > 0
+        val accepted = forceAccepted || call.startedAt > 0
         return ActiveCallUi(
             callID = call.callID,
             groupCall = true,
@@ -681,6 +725,7 @@ class CallRepository @Inject constructor(
         val active = toActive(call)
         rememberSingleCall(call.callID)
         _state.update { it.copy(active = active, incoming = null, error = null) }
+        syncRingback()
         syncCallService()
     }
 
@@ -829,6 +874,7 @@ class CallRepository @Inject constructor(
             runCatching { sdk.ensureClient().media.camera(true) }
             _state.update { s -> s.copy(active = s.active?.copy(localVideoEnabled = true)) }
         }
+        syncRingback()
         syncCallService()
     }
 
@@ -887,6 +933,7 @@ class CallRepository @Inject constructor(
      */
     private suspend fun localHangup(callID: String, endReason: String, serverRequest: suspend () -> Unit): Result<Unit> {
         AimSoundPlayer.stopIncomingRing(callID)
+        if (ringbackCallID == callID) ringbackCallID = null
         val cur = _state.value.active
         // No active call: still process a best-effort server end (e.g. duplicated button press).
         if (cur == null || cur.callID != callID) {
@@ -960,6 +1007,7 @@ class CallRepository @Inject constructor(
 
     private fun finalizeRemoteTerminal(callID: String, groupCall: Boolean, reason: String, failed: Boolean) {
         AimSoundPlayer.stopIncomingRing(callID)
+        if (ringbackCallID == callID) ringbackCallID = null
         val cur = _state.value.active
         if (cur == null || cur.callID != callID) {
             _state.update { s -> if (s.incoming?.callID == callID) s.copy(incoming = null) else s }
@@ -1195,6 +1243,7 @@ class CallRepository @Inject constructor(
     private fun resetAll() {
         val active = _state.value.active
         if (active != null) releaseMediaImmediately(active)
+        ringbackCallID = null
         AimSoundPlayer.releaseAll()
         CallAudioController.restoreAfterCall(context)
         stopCallService()
