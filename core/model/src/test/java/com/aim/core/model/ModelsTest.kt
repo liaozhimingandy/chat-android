@@ -57,6 +57,17 @@ class ModelsTest {
         assertEquals("demo_probe_d", ConversationIds.peerOf(conversationID, "probe_d_u_local_b"))
     }
 
+    @Test fun legacySingleChatPeerResolvesByCurrentUserAnchor() {
+        // 1.0 遗留会话 ID：用户 ID 自带 u_，分隔符也是 _，以当前登录用户为锚点解析对端
+        assertEquals(
+            "u_daoii8jmpxym",
+            ConversationIds.peerOf("si_u_daoii8jmpxym_u_daoii8jmpxym", "u_daoii8jmpxym"),
+        )
+        assertEquals("u_b", ConversationIds.peerOf("si_u_a_u_b", "u_a"))
+        assertEquals("u_a", ConversationIds.peerOf("si_u_a_u_b", "u_b"))
+        assertEquals("", ConversationIds.peerOf("si_u_a_u_b", "u_c"))
+    }
+
     @Test fun capabilityNotesDocumentRealSdkGaps() {
         assertTrue(CapabilityNotes.GROUP_SEND.contains("im.sendMessage"))
         assertTrue(CapabilityNotes.VIDEO_RENDER.contains("Renderer"))

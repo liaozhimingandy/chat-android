@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Groups
@@ -736,6 +737,15 @@ private fun ConversationRow(
                         maxLines = 1,
                     )
                     Spacer(Modifier.width(2.dp))
+                }
+                if (item.failed) {
+                    Icon(
+                        Icons.Rounded.Error,
+                        contentDescription = "发送失败",
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(3.dp))
                 }
                 val previewText = when {
                     item.draft.isNotBlank() -> item.draft.replace("\n", " ")

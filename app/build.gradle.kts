@@ -157,6 +157,7 @@ dependencies {
     implementation(project(":feature:search"))
     implementation(project(":feature:profile"))
     implementation(project(":feature:discovery"))
+    implementation(project(":feature:official"))
     implementation(project(":feature:qr"))
     implementation(project(":feature:sticker"))
 

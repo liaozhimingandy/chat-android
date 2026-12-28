@@ -103,14 +103,20 @@ fun ProfileInfoScreen(
                         Text(nickname.ifBlank { "未设置昵称" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            if (user?.userName.isNullOrBlank()) "未设置用户名" else "@${user?.userName}",
+                            if (user?.userName.isNullOrBlank()) "未设置用户名" else "${user?.userName}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(2.dp))
+                        val hasUserName = !user?.userName.isNullOrBlank()
+                        val identityText = if (hasUserName) {
+                            "用户名：${user?.identityLabel.orEmpty()}"
+                        } else {
+                            "用户 ID：${user?.userID.orEmpty()}"
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "用户 ID：${user?.userID.orEmpty()}",
+                                identityText,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f),
@@ -118,12 +124,11 @@ fun ProfileInfoScreen(
                             IconButton(
                                 enabled = !user?.userID.isNullOrBlank(),
                                 onClick = {
-                                    user?.userID?.takeIf { it.isNotBlank() }?.let {
-                                        clipboard.setText(AnnotatedString(it))
-                                        viewModel.showNotice("已复制用户 ID")
-                                    }
+                                    val text = user?.identityLabel?.takeIf { it.isNotBlank() } ?: return@IconButton
+                                    clipboard.setText(AnnotatedString(text))
+                                    viewModel.showNotice(if (hasUserName) "已复制用户名" else "已复制用户 ID")
                                 },
-                            ) { Icon(Icons.Rounded.ContentCopy, contentDescription = "复制用户 ID") }
+                            ) { Icon(Icons.Rounded.ContentCopy, contentDescription = if (hasUserName) "复制用户名" else "复制用户 ID") }
                         }
                     }
                 }
@@ -143,7 +148,7 @@ fun ProfileInfoScreen(
             // 与昵称完全分开：昵称可重复，用户名不能；改用户名不影响用户 ID、好友、群组与历史消息。
             AimSectionCard(title = "用户名") {
                 Text(
-                    if (userNameUi.set) "当前用户名：@${userNameUi.userName}" else "当前未设置用户名",
+                    if (userNameUi.set) "当前用户名：${userNameUi.userName}" else "当前未设置用户名",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                 )

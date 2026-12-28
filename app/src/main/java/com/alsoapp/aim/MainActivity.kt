@@ -370,6 +370,8 @@ private fun MainNavigation(
                     onOpenSystemNotices = { navController.navigate("system/notices") },
                     onOpenStickerMarket = { navController.navigate("sticker/market") },
                     onOpenStickerManage = { navController.navigate("sticker/manage") },
+                    onOpenOfficialAccounts = { navController.navigate("official/accounts") },
+                    onOpenOfficialFeed = { navController.navigate("official/feed") },
                 )
             }
             composable("addfriend") {
@@ -462,6 +464,56 @@ private fun MainNavigation(
                     onBack = { navController.popBackStack() },
                     onOpenMarket = { navController.navigate("sticker/market") { launchSingleTop = true } },
                     onOpenDetail = { packID -> navController.navigate("sticker/pack/$packID") },
+                )
+            }
+
+            // 官方账号平台：发现 / 主页 / 内容详情 / 运营控制台 / 关注信息流
+            composable("official/accounts") {
+                com.aim.feature.official.OfficialAccountListScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenAccount = { id -> navController.navigate("official/account/$id") },
+                )
+            }
+            composable(
+                route = "official/account/{accountID}",
+                arguments = listOf(androidx.navigation.navArgument("accountID") { type = androidx.navigation.NavType.StringType }),
+            ) { entry ->
+                val accountID = entry.arguments?.getString("accountID").orEmpty()
+                com.aim.feature.official.OfficialAccountDetailScreen(
+                    accountID = accountID,
+                    onBack = { navController.popBackStack() },
+                    onOpenPost = { id -> navController.navigate("official/post/$id") },
+                    onOpenChat = { conversationID -> navController.navigate("chat/$conversationID") },
+                    onOpenConsole = { id -> navController.navigate("official/console/$id") },
+                )
+            }
+            composable(
+                route = "official/post/{postID}",
+                arguments = listOf(androidx.navigation.navArgument("postID") { type = androidx.navigation.NavType.StringType }),
+            ) { entry ->
+                val postID = entry.arguments?.getString("postID").orEmpty()
+                com.aim.feature.official.OfficialPostDetailScreen(
+                    postID = postID,
+                    onBack = { navController.popBackStack() },
+                    onOpenAccount = { id -> navController.navigate("official/account/$id") },
+                )
+            }
+            composable(
+                route = "official/console/{accountID}",
+                arguments = listOf(androidx.navigation.navArgument("accountID") { type = androidx.navigation.NavType.StringType }),
+            ) { entry ->
+                val accountID = entry.arguments?.getString("accountID").orEmpty()
+                com.aim.feature.official.OfficialConsoleScreen(
+                    accountID = accountID,
+                    onBack = { navController.popBackStack() },
+                    onOpenAccount = { id -> navController.navigate("official/account/$id") },
+                )
+            }
+            composable("official/feed") {
+                com.aim.feature.official.OfficialFeedScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenPost = { id -> navController.navigate("official/post/$id") },
+                    onOpenAccount = { id -> navController.navigate("official/account/$id") },
                 )
             }
             composable("settings/general") {
@@ -696,6 +748,8 @@ private fun MainTabs(
     onOpenSystemNotices: () -> Unit = {},
     onOpenStickerMarket: () -> Unit = {},
     onOpenStickerManage: () -> Unit = {},
+    onOpenOfficialAccounts: () -> Unit = {},
+    onOpenOfficialFeed: () -> Unit = {},
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.CHATS.name) }
     var addFriendRequest by remember { mutableStateOf(false) }
@@ -725,7 +779,11 @@ private fun MainTabs(
                         addFriendRequest = addFriendRequest,
                         onAddFriendRequestConsumed = { addFriendRequest = false },
                     )
-                    MainTab.DISCOVERY -> DiscoveryScreen(onOpenScan = onOpenScan)
+                    MainTab.DISCOVERY -> DiscoveryScreen(
+                        onOpenScan = onOpenScan,
+                        onOpenOfficial = onOpenOfficialAccounts,
+                        onOpenOfficialFeed = onOpenOfficialFeed,
+                    )
                     MainTab.PROFILE -> ProfileScreen(
                         onOpenSettings = onOpenSettings,
                         onOpenProfileInfo = onOpenProfileInfo,

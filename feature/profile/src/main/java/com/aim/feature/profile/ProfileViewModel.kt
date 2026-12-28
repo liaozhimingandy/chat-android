@@ -177,9 +177,16 @@ class ProfileViewModel @Inject constructor(
     /** 读取自己的用户名（空串表示未设置，是正常状态而不是错误）。 */
     fun loadUserName() {
         viewModelScope.launch {
+            val cached = (auth.state.value as? SessionState.SignedIn)?.user?.userName.orEmpty()
+            if (cached.isNotBlank() && userName.value.isBlank()) {
+                userName.value = cached
+                userNameDraft.value = cached
+            }
             auth.loadUserName().onSuccess { name ->
-                userName.value = name
-                userNameDraft.value = name
+                // SDK 查询失败/暂不可用时保留会话资料里的用户名，避免页面把已设置的用户名误显示为“未设置”。
+                val effective = name.ifBlank { cached }
+                userName.value = effective
+                userNameDraft.value = effective
             }
         }
     }

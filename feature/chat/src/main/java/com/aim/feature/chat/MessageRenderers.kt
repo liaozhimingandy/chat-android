@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -87,7 +87,9 @@ import com.aim.core.common.AimFormat
 import com.aim.core.common.AimVoicePlayer
 import com.aim.core.common.MediaUrl
 import com.aim.core.design.components.AimAvatar
+import com.aim.core.design.components.AimLoadingPlaceholder
 import com.aim.core.design.components.AimMessageBubble
+import com.aim.core.design.theme.AimColor
 import com.aim.core.design.theme.AimShapes
 import com.aim.core.model.ChatMessage
 import com.aim.core.model.MessageBody
@@ -158,7 +160,10 @@ fun ChatMessageRow(
     val footer = AimFormat.time(message.sendTime)
     // 图片和表情本身自带完整外观，走裸内容模式：气泡不再叠底色和内边距，
     // 表情像微信一样直接浮在聊天背景上，避免四周出现一块蓝色底板。
-    val bareMedia = body is MessageBody.Image || body is MessageBody.Sticker || body is MessageBody.Video
+    // 位置消息同理：卡片自己就是气泡（底图铺满卡宽、卡片自带圆角与底色），
+    // 否则瓦片会被 13dp 内边距再包一层，窄屏下看着比气泡还宽。
+    val bareMedia = body is MessageBody.Image || body is MessageBody.Sticker ||
+        body is MessageBody.Video || body is MessageBody.Location
     // 通话记录等系统类消息服务端不回 nickname，直接拿 sendID 当前两个字会露出用户 ID（如 "AI"）。
     // 兜底顺序：好友备注 / 群内昵称（senderNames）→ 服务端昵称 → 对方昵称（单聊用会话标题）→ 自己显示「我」→ sendID。
     val senderLabel = senderNames[message.sendID]?.takeIf { it.isNotBlank() }
@@ -289,6 +294,8 @@ private fun MessageBodyContent(
                 } else {
                     AsyncImage(
                         model = model, contentDescription = body.altText.ifBlank { "表情" },
+                        placeholder = androidx.compose.ui.res.painterResource(com.aim.core.design.R.drawable.aim_placeholder),
+                        error = androidx.compose.ui.res.painterResource(com.aim.core.design.R.drawable.aim_placeholder),
                         modifier = Modifier.size(110.dp).clip(AimShapes.sm), contentScale = ContentScale.Fit,
                     )
                 }
@@ -432,7 +439,10 @@ private fun ImageMessage(
             )
         }
         if (loading && !failed) {
-            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+            AimLoadingPlaceholder(
+                modifier = Modifier.fillMaxSize(0.42f),
+                contentDescription = "图片加载中",
+            )
         }
         if (uploadProgress != null) {
             Box(
@@ -501,7 +511,14 @@ private fun FailedImageBox(width: androidx.compose.ui.unit.Dp, height: androidx.
         modifier = Modifier.size(width, height).clip(AimShapes.sm).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AimLoadingPlaceholder(
+                modifier = Modifier.size(40.dp),
+                contentDescription = null,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -547,6 +564,7 @@ internal fun adaptiveMediaSize(
 @Composable
 private fun VideoMessage(body: MessageBody.Video, mediaBaseUrl: String) {
     var play by remember { mutableStateOf(false) }
+    var thumbLoaded by remember(body.thumbUrl, mediaBaseUrl) { mutableStateOf(false) }
     var natural by remember { mutableStateOf<IntSize?>(null) }
     val density = LocalDensity.current.density
     val thumb = MediaUrl.resolve(body.thumbUrl, mediaBaseUrl)
@@ -562,7 +580,7 @@ private fun VideoMessage(body: MessageBody.Video, mediaBaseUrl: String) {
         // 封面比例已知即可；视频气泡不做「不放大」限制（微信里视频默认占满宽度）
         adaptiveMediaSize(ratio = ratio, naturalPx = null, density = density, maxWidth = 220f, maxHeight = 276f)
     }
-    val hasCover = thumb.isNotBlank() || localFrame != null
+    val hasCover = (thumb.isNotBlank() && thumbLoaded) || localFrame != null
     Box(
         modifier = Modifier
             .size(width = boxWidth, height = boxHeight)
@@ -580,12 +598,14 @@ private fun VideoMessage(body: MessageBody.Video, mediaBaseUrl: String) {
                 contentDescription = "视频封面",
                 contentScale = ContentScale.Crop,
                 onSuccess = { state ->
+                    thumbLoaded = true
                     val d = state.result.drawable
                     if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
                         val px = IntSize(d.intrinsicWidth, d.intrinsicHeight)
                         if (px != natural) natural = px
                     }
                 },
+                onError = { thumbLoaded = false },
                 modifier = Modifier.fillMaxSize(),
             )
             localFrame != null -> ComposeImage(
@@ -593,6 +613,13 @@ private fun VideoMessage(body: MessageBody.Video, mediaBaseUrl: String) {
                 contentDescription = "视频封面",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+        if (!hasCover) {
+            AimLoadingPlaceholder(
+                modifier = Modifier.fillMaxSize(0.36f),
+                tint = Color.White.copy(alpha = 0.72f),
+                contentDescription = "视频封面加载中",
             )
         }
         // 微信式：居中半透明圆形播放按钮
@@ -1042,100 +1069,56 @@ private fun FileMessage(body: MessageBody.File, mediaBaseUrl: String, onDownload
  */
 @Composable
 private fun LocationMessageCard(body: MessageBody.Location, isMine: Boolean) {
-    val context = LocalContext.current
     var showChooser by remember { mutableStateOf(false) }
-    val onColor = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-    val subColor = onColor.copy(alpha = 0.72f)
+    val subColor = if (isMine) Color.White.copy(alpha = 0.78f)
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
 
-    Column(
-        Modifier
-            .widthIn(min = 180.dp, max = 240.dp)
-            .clip(AimShapes.sm)
-            .clickable { showChooser = true }
-            .padding(vertical = 2.dp),
+    // 微信式位置卡片：整张卡就是气泡本身（底图铺满卡宽、卡片自带圆角/底色），
+    // 名称与地址在底图下方留 12/9 内边距，不展示坐标串。
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isMine) AimColor.ChatMine else AimColor.ChatOther,
+        contentColor = if (isMine) Color.White else MaterialTheme.colorScheme.onSurface,
+        border = if (isMine) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .width(220.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { showChooser = true },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                Icons.Rounded.LocationOn, contentDescription = "位置",
-                tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
+        Column {
+            StaticMapPreview(
+                latitude = body.latitude,
+                longitude = body.longitude,
+                modifier = Modifier.fillMaxWidth().height(132.dp),
             )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                body.title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (body.address.isNotBlank()) {
-            Spacer(Modifier.height(2.dp))
-            Text(
-                body.address,
-                style = MaterialTheme.typography.bodySmall,
-                color = subColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 24.dp),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        // 轻量位置条：不使用地图瓦片，只做定位标记与坐标说明。
-        Surface(
-            modifier = Modifier.fillMaxWidth().height(58.dp),
-            shape = AimShapes.xs,
-            color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.12f)
-            else MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-        ) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier.size(if (body.coarse) 30.dp else 22.dp).clip(CircleShape)
-                            .background(if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
-                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)),
-                    )
-                    Icon(
-                        Icons.Rounded.LocationOn, contentDescription = null, modifier = Modifier.size(14.dp),
-                        tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Column(Modifier.weight(1f)) {
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                Text(
+                    body.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (body.address.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        body.coordinatesText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = onColor,
-                        maxLines = 1,
-                    )
-                    Text(
-                        "${body.accuracyText} · ${body.coordinateSystem}",
-                        style = MaterialTheme.typography.labelSmall,
+                        body.address,
+                        style = MaterialTheme.typography.bodySmall,
                         color = subColor,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Icon(
-                    Icons.Rounded.Map, contentDescription = "打开地图",
-                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
+                if (body.coarse) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "该位置为粗略定位，可能不够准确",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subColor,
+                    )
+                }
             }
         }
-        if (body.coarse) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "该位置为粗略定位，可能不够准确",
-                style = MaterialTheme.typography.labelSmall,
-                color = subColor,
-            )
-        }
-        Spacer(Modifier.height(2.dp))
-        Text(
-            "点击用地图 App 查看",
-            style = MaterialTheme.typography.labelSmall,
-            color = subColor,
-        )
     }
 
     if (showChooser) {

@@ -6,8 +6,10 @@ import com.aim.core.model.CapabilityNotes
 import com.aim.core.model.ChatMessage
 import com.aim.core.model.ConversationIds
 import com.aim.core.model.ConversationItem
+import com.aim.core.model.ContentTypes
 import com.aim.core.model.MessageContent
 import com.aim.core.model.MessageStatus
+import com.aim.core.model.OutboxEntry
 import com.aim.core.sdk.event.AimMessageRevoked
 import com.aim.core.sdk.event.AimSdkEvent
 import com.aim.core.storage.SettingsStore
@@ -15,16 +17,19 @@ import im.aim.sdk.AIMConversation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -43,6 +48,7 @@ data class ConversationsState(
 )
 
 @Singleton
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConversationRepository @Inject constructor(
     private val sdk: AimSdkManager,
     private val dissolvedRegistry: GroupDissolvedRegistry,
@@ -63,6 +69,22 @@ class ConversationRepository @Inject constructor(
     private val revokedLatest = mutableMapOf<String, RevokedMark>()
     /** 上一轮刷新拿到的会话最后一条消息 ID，用于判断被撤回的是不是最后一条 */
     private val latestMsgIDs = mutableMapOf<String, Set<String>>()
+
+    /** 本机发件箱里尚未送达的失败消息：会话 ID -> 最近一条失败条目（消息页展示发送失败） */
+    private var outboxFailures: Map<String, OutboxEntry> = emptyMap()
+    /** 由发件箱失败摘要临时补出来的会话条目（SDK 会话列表里还没有它） */
+    private var syntheticOutboxIDs: Set<String> = emptySet()
+    private val activeUser = MutableStateFlow("")
+
+    private data class ConversationRow(
+        val canonicalID: String,
+        val isGroup: Boolean,
+        val peerID: String,
+        val rows: List<AIMConversation>,
+    ) {
+        val primary: AIMConversation
+            get() = rows.firstOrNull { it.conversationID == canonicalID } ?: rows.first()
+    }
 
     private data class RevokedMark(val time: Long, val ids: Set<String>)
     private var localStateUser: String = ""
@@ -89,6 +111,17 @@ class ConversationRepository @Inject constructor(
             // 网络从无到有：自动补拉一次，把离线期间保留的本地列表刷新成最新
             NetworkStatus.online.collect { online ->
                 if (online && sdk.currentUserID().isNotBlank()) refresh()
+            }
+        }
+        scope.launch {
+            // 本机发件箱失败条目变化（发送失败 / 重发成功 / 清除）时重新刷新，消息页立即显示或清除失败标记
+            activeUser.flatMapLatest { uid ->
+                if (uid.isBlank()) flowOf(emptyMap<String, OutboxEntry>()) else settings.outboxFailedEntries(uid)
+            }.collect { map ->
+                if (localUserID().isBlank()) return@collect
+                if (map == outboxFailures) return@collect
+                outboxFailures = map
+                refresh()
             }
         }
         scope.launch {
@@ -165,7 +198,10 @@ class ConversationRepository @Inject constructor(
             hiddenIDs = emptySet()
             manualUnreadIDs = emptySet()
             mutedUntilMap = emptyMap()
+            outboxFailures = emptyMap()
+            syntheticOutboxIDs = emptySet()
         }
+        if (activeUser.value != uid) activeUser.value = uid
         val firstLoad = _state.value.items.isEmpty() && !manual
         _state.value = _state.value.copy(loading = firstLoad, refreshing = !firstLoad, error = null)
         try {
@@ -189,64 +225,99 @@ class ConversationRepository @Inject constructor(
             // 自己退掉的群 + 本机删除/不显示的会话：都不再出现在列表里。
             // 会话列表只走 SDK 公开接口 im.conversations()，由 SDK 读它自己的 aim.db（不直连数据库文件）。
             val localConvs = client.im.conversations()
-            val convs = localConvs.filterNot { c ->
-                val selfQuitGroup = c.conversationID.startsWith("sg_") &&
+            val selfQuitFiltered = localConvs.filterNot { c ->
+                c.conversationID.startsWith("sg_") &&
                     dissolvedRegistry.isSelfQuit(c.conversationID.removePrefix("sg_"))
-                selfQuitGroup || c.conversationID in hiddenIDs
             }
+            // 1.0 遗留单聊会话 ID（`si_u_A_u_B`）统一归并到 1.1 的 `si_<a>$<b>`：
+            // SDK 发送/拉取历史只会认 1.1 会话 ID，老格式会话如果不归并，发消息会直接失败，
+            // 或者新消息落到另一条 `$` 会话里，列表出现两个同名联系人。
+            val grouped = LinkedHashMap<String, MutableList<Triple<AIMConversation, String, Boolean>>>()
+            for (c in selfQuitFiltered) {
+                val (canonicalID, peerID, isGroup) = resolveConversation(uid, c)
+                val hidden = c.conversationID in hiddenIDs || canonicalID in hiddenIDs
+                if (hidden) continue
+                grouped.getOrPut(canonicalID) { mutableListOf() }.add(Triple(c, peerID, isGroup))
+            }
+            // 旧会话发件箱里还没送出的失败消息一起迁到 1.1 会话，重发仍可继续
+            grouped.forEach { (canonicalID, rows) ->
+                rows.forEach { (c, _, _) ->
+                    if (c.conversationID != canonicalID) {
+                        runCatching { settings.migrateOutboxConversation(uid, c.conversationID, canonicalID) }
+                    }
+                }
+            }
+            val conversationRows = grouped.map { (canonicalID, rows) ->
+                ConversationRow(
+                    canonicalID = canonicalID,
+                    isGroup = rows.first().third,
+                    peerID = rows.first().second,
+                    rows = rows.map { it.first },
+                )
+            }
+            val outboxSnapshot = runCatching { settings.outboxFailedOnce(uid) }.getOrDefault(outboxFailures)
 
-            val peerIDs = convs.mapNotNull { c ->
-                if (c.conversationID.startsWith("si_")) ConversationIds.peerOf(c.conversationID, uid).takeIf { it.isNotBlank() } else null
+            val peerIDs = conversationRows.mapNotNull { row ->
+                if (!row.isGroup) row.peerID.takeIf { it.isNotBlank() } else null
             }.distinct()
-            val groupIDs = convs.mapNotNull { c ->
-                if (c.conversationID.startsWith("sg_")) c.conversationID.removePrefix("sg_").takeIf { it.isNotBlank() } else null
+            val groupIDs = conversationRows.mapNotNull { row ->
+                if (row.isGroup) row.peerID.takeIf { it.isNotBlank() } else null
             }.distinct()
 
             // 先发布本地 SQLite 快照，再走网络补昵称/头像/群资料。
             // 断网时这几项网络请求可能很慢，旧实现会把整页卡在「正在加载会话…」，
             // 现在用户马上能看到本地会话记录，界面只在顶部显示加载横幅。
             val online = NetworkStatus.online.value
-            if (convs.isNotEmpty() && online) {
-                val quick = convs.map { c ->
-                    val isGroup = c.conversationID.startsWith("sg_")
-                    val peerID = if (isGroup) c.conversationID.removePrefix("sg_") else ConversationIds.peerOf(c.conversationID, uid)
-                    val prev = previous[c.conversationID]
-                    val latest = latestMessage(c)
+            if (conversationRows.isNotEmpty() && online) {
+                val quick = conversationRows.map { row ->
+                    val c = row.primary
+                    val canonicalID = row.canonicalID
+                    val isGroup = row.isGroup
+                    val peerID = row.peerID
+                    val prev = previous[canonicalID]
+                    val latest = row.rows.mapNotNull { latestMessage(it) }.maxByOrNull { it.sendTime }
                     val latestIDs = setOf(latest?.clientMsgID.orEmpty(), latest?.serverMsgID.orEmpty())
                         .filter { it.isNotBlank() }.toSet()
-                    latestMsgIDs[c.conversationID] = latestIDs
-                    val revMark = revokedLatest[c.conversationID]
+                    latestMsgIDs[canonicalID] = latestIDs
+                    val revMark = revokedLatest[canonicalID]
                     val revokedIsLatest = revMark != null && revMark.ids.isNotEmpty() && latestIDs.any { it in revMark.ids }
+                    val showName = row.rows.firstNotNullOfOrNull { r ->
+                        r.showName.trim().takeIf { it.isNotBlank() }
+                    }.orEmpty()
                     ConversationItem(
-                        conversationID = c.conversationID,
+                        conversationID = canonicalID,
                         isGroup = isGroup,
                         peerID = peerID,
                         title = prev?.title?.takeIf { it.isNotBlank() }
                             ?: if (isGroup) com.aim.core.common.groupTitle(peerID, dissolvedRegistry.nameOf(peerID), 0)
-                            else c.showName.ifBlank { peerID }.ifBlank { "用户" },
+                            else showName.ifBlank { peerID }.ifBlank { "用户" },
                         faceURL = prev?.faceURL ?: c.faceURL,
                         unreadCount = c.unreadCount,
                         isPinned = c.isPinned,
-                        muted = c.recvMsgOpt == 1 && mutedActive(c.conversationID),
+                        muted = c.recvMsgOpt == 1 && mutedActive(canonicalID),
                         draft = c.draftText,
                         preview = when {
                             revokedIsLatest -> "消息已撤回"
                             else -> latest?.let { MessageContent.preview(it) } ?: if (isGroup) "[群聊]" else "[会话]"
                         },
                         previewTime = if (revokedIsLatest) maxOf(revMark?.time ?: 0L, latest?.sendTime ?: 0L)
-                        else latest?.sendTime ?: c.latestMsgSendTime,
+                        else latest?.sendTime ?: maxOf(c.latestMsgSendTime, row.rows.maxOfOrNull { it.latestMsgSendTime } ?: 0L),
                         failed = latest?.status == MessageStatus.FAILED,
-                        manualUnread = c.conversationID in manualUnreadIDs,
+                        manualUnread = canonicalID in manualUnreadIDs || c.conversationID in manualUnreadIDs,
                         groupAtType = c.groupAtType,
                     )
-                }.sortedWith(compareByDescending<ConversationItem> { it.isPinned }.thenByDescending { it.previewTime })
+                }
                 if (sdk.currentUserID() != uid) return@withLock
+                outboxFailures = outboxSnapshot
+                val (quickWithOutbox, quickSynthetic) = mergeOutboxItems(quick, outboxFailures)
+                syntheticOutboxIDs = quickSynthetic
+                val quickSorted = quickWithOutbox.sortedWith(CONVERSATION_ORDER)
                 _state.value = _state.value.copy(
                     loading = firstLoad,
                     refreshing = !firstLoad,
                     error = null,
-                    items = quick,
-                    totalUnread = quick.sumOf { it.unreadCount },
+                    items = quickSorted,
+                    totalUnread = quickSorted.sumOf { it.unreadCount },
                 )
             }
 
@@ -280,9 +351,11 @@ class ConversationRepository @Inject constructor(
 
             groupIDs.forEach { gid -> groups[gid]?.groupName?.let { dissolvedRegistry.rememberGroup(gid, it) } }
 
-            val items = convs.map { c ->
-                val isGroup = c.conversationID.startsWith("sg_")
-                val peerID = if (isGroup) c.conversationID.removePrefix("sg_") else ConversationIds.peerOf(c.conversationID, uid)
+            val items = conversationRows.map { row ->
+                val c = row.primary
+                val canonicalID = row.canonicalID
+                val isGroup = row.isGroup
+                val peerID = row.peerID
                 val user = users[peerID]
                 val friend = friends[peerID]
                 val group = groups[peerID]
@@ -290,7 +363,10 @@ class ConversationRepository @Inject constructor(
                 val retired = isGroup && dissolvedRegistry.isRetired(peerID)
                 val kicked = retired && dissolvedRegistry.isKicked(peerID)
                 // 网络字段缺失（离线/资料接口失败）时沿用上一次渲染结果，昵称和头像不会突然变空
-                val previousItem = previous[c.conversationID]
+                val previousItem = previous[canonicalID]
+                val showName = row.rows.firstNotNullOfOrNull { r ->
+                    r.showName.trim().takeIf { it.isNotBlank() }
+                }.orEmpty()
                 val title: String = when {
                     // 群统一按「备注/群名（人数）」展示：有备注先显示备注（仅自己可见），
                     // 无备注用群名、群名空则「群聊」，人数取群信息实时值，不写进群名、不当群 ID 展示
@@ -304,30 +380,32 @@ class ConversationRepository @Inject constructor(
                         ?: friend?.nickname?.takeIf { it.isNotBlank() }
                         // 离线时 c.showName 往往只是原始用户 ID：优先保留本地上一次解析出的昵称/备注
                         ?: previousItem?.title?.takeIf { it.isNotBlank() }
-                        ?: c.showName.ifBlank { peerID }
+                        ?: showName.ifBlank { peerID }
                 }.orEmpty().ifBlank { previousItem?.title.orEmpty() }.ifBlank { peerID }
                 val faceURL = (when {
                     isGroup -> group?.faceURL ?: c.faceURL
-                    else -> user?.faceURL ?: friend?.faceURL ?: c.faceURL
+                    else -> user?.faceURL ?: friend?.faceURL ?: c.faceURL.ifBlank {
+                        row.rows.firstNotNullOfOrNull { r -> r.faceURL.ifBlank { null } } ?: ""
+                    }
                 }).orEmpty().ifBlank { previousItem?.faceURL.orEmpty() }
-                val latest = latestMessage(c)
+                val latest = row.rows.mapNotNull { latestMessage(it) }.maxByOrNull { it.sendTime }
                 val latestIDs = setOf(latest?.clientMsgID.orEmpty(), latest?.serverMsgID.orEmpty())
                     .filter { it.isNotBlank() }.toSet()
-                latestMsgIDs[c.conversationID] = latestIDs
+                latestMsgIDs[canonicalID] = latestIDs
                 // 撤回兜底：被撤回的正是这个会话的最后一条，且服务端快照还没更新时，本地先显示已撤回
-                val revMark = revokedLatest[c.conversationID]
+                val revMark = revokedLatest[canonicalID]
                 val revokedIsLatest = revMark != null && revMark.ids.isNotEmpty() &&
                     latestIDs.any { it in revMark.ids }
-                if (revMark != null && !revokedIsLatest) revokedLatest.remove(c.conversationID)
+                if (revMark != null && !revokedIsLatest) revokedLatest.remove(canonicalID)
                 ConversationItem(
-                    conversationID = c.conversationID,
+                    conversationID = canonicalID,
                     isGroup = isGroup,
                     peerID = peerID,
                     title = title,
                     faceURL = faceURL.orEmpty(),
                     unreadCount = if (retired) 0 else c.unreadCount,
                     isPinned = c.isPinned,
-                    muted = c.recvMsgOpt == 1 && mutedActive(c.conversationID),
+                    muted = c.recvMsgOpt == 1 && mutedActive(canonicalID),
                     draft = c.draftText,
                     preview = when {
                         kicked -> "你已被移出群聊"
@@ -336,10 +414,10 @@ class ConversationRepository @Inject constructor(
                         else -> latest?.let { MessageContent.preview(it) } ?: if (isGroup) "[群聊]" else "[会话]"
                     },
                     previewTime = if (revokedIsLatest) maxOf(revMark?.time ?: 0L, latest?.sendTime ?: 0L)
-                    else latest?.sendTime ?: c.latestMsgSendTime,
+                    else latest?.sendTime ?: maxOf(c.latestMsgSendTime, row.rows.maxOfOrNull { it.latestMsgSendTime } ?: 0L),
                     failed = latest?.status == MessageStatus.FAILED,
                     dissolved = retired,
-                    manualUnread = c.conversationID in manualUnreadIDs,
+                    manualUnread = canonicalID in manualUnreadIDs || c.conversationID in manualUnreadIDs,
                     groupAtType = if (retired) 0 else c.groupAtType,
                 )
             }
@@ -362,12 +440,13 @@ class ConversationRepository @Inject constructor(
                     )
                 }
 
-            val merged = (items + retained)
-                .sortedWith(compareByDescending<ConversationItem> { it.isPinned }.thenByDescending { it.previewTime })
-
             // Account switch/logout can happen while this request is in flight; never publish the
             // previous account's conversations after the session has moved on.
             if (sdk.currentUserID() != uid) return@withLock
+            outboxFailures = runCatching { settings.outboxFailedOnce(uid) }.getOrDefault(outboxSnapshot)
+            val (mergedWithOutbox, synthesized) = mergeOutboxItems(items + retained, outboxFailures)
+            syntheticOutboxIDs = synthesized
+            val merged = mergedWithOutbox.sortedWith(CONVERSATION_ORDER)
             retryCount = 0
             _state.value = ConversationsState(
                 loading = false, refreshing = false, error = null, items = merged,
@@ -625,7 +704,95 @@ class ConversationRepository @Inject constructor(
         _state.value = _state.value.copy(items = items, totalUnread = items.sumOf { it.unreadCount })
     }
 
+    /**
+     * 解析一条 SDK 会话的 1.1 规范会话 ID 与对端。
+     * 1.0 遗留单聊会话 `si_u_A_u_B` 归并到 `si_<a>$<b>`；解析不出对端时原样保留，避免误伤系统/通知会话。
+     */
+    private fun resolveConversation(uid: String, c: AIMConversation): Triple<String, String, Boolean> {
+        val convID = c.conversationID
+        if (convID.startsWith("sg_")) return Triple(convID, convID.removePrefix("sg_"), true)
+        if (!convID.startsWith("si_")) return Triple(convID, ConversationIds.peerOf(convID, uid), false)
+        val peer = ConversationIds.peerOf(convID, uid).ifBlank { c.userID.trim() }
+        val canonical = if (peer.isNotBlank()) ConversationIds.direct(uid, peer) else convID
+        return Triple(canonical, peer, false)
+    }
+
+    /** 把本机发件箱里的失败消息叠加到会话列表：标记 failed 并补出 SDK 列表里还没有的会话。 */
+    private fun mergeOutboxItems(
+        items: List<ConversationItem>,
+        failures: Map<String, OutboxEntry>,
+    ): Pair<List<ConversationItem>, Set<String>> {
+        val overlaid = items.map { item -> applyOutboxFailure(item, failures[item.conversationID]) }
+        val present = overlaid.mapTo(mutableSetOf()) { it.conversationID }
+        val uid = localUserID()
+        val extras = failures.values.filter { it.conversationID !in present }.map { entry ->
+            val isGroup = ConversationIds.isGroup(entry.conversationID)
+            val peerID = if (isGroup) ConversationIds.groupIdOf(entry.conversationID)
+            else ConversationIds.peerOf(entry.conversationID, uid)
+            ConversationItem(
+                conversationID = entry.conversationID,
+                isGroup = isGroup,
+                peerID = peerID,
+                title = when {
+                    isGroup -> com.aim.core.common.groupTitle(peerID, "", 0)
+                    peerID.isNotBlank() && peerID == uid -> "我"
+                    peerID.isNotBlank() -> peerID
+                    else -> "用户"
+                },
+                preview = outboxPreview(entry),
+                previewTime = entry.sendTime,
+                failed = true,
+                manualUnread = entry.conversationID in manualUnreadIDs,
+            )
+        }
+        return (overlaid + extras) to extras.mapTo(mutableSetOf()) { it.conversationID }
+    }
+
+    private fun applyOutboxFailure(item: ConversationItem, entry: OutboxEntry?): ConversationItem {
+        if (entry == null) return item
+        // 失败消息之后已经有明显更新的消息（例如重发成功或对方新消息）时，会话列表按最新消息展示，不再标记失败。
+        // 留 10 秒容差：同一条消息由 SDK 落本地失败记录时，时间戳会比发件箱乐观时间晚几毫秒到几秒。
+        if (entry.sendTime + 10_000L < item.previewTime) return item
+        return item.copy(
+            failed = true,
+            preview = outboxPreview(entry),
+            previewTime = maxOf(item.previewTime, entry.sendTime),
+        )
+    }
+
+    private fun outboxPreview(entry: OutboxEntry): String {
+        val contentType = when (entry.kind) {
+            "atText" -> ContentTypes.AT_TEXT
+            "quote" -> ContentTypes.QUOTE
+            "image" -> ContentTypes.PICTURE
+            "video" -> ContentTypes.VIDEO
+            "file" -> ContentTypes.FILE
+            "location" -> ContentTypes.LOCATION
+            "card" -> ContentTypes.CARD
+            "voice" -> ContentTypes.VOICE
+            "sticker" -> ContentTypes.CUSTOM
+            else -> ContentTypes.TEXT
+        }
+        val msg = ChatMessage(
+            clientMsgID = entry.localID,
+            serverMsgID = "",
+            sendID = "",
+            recvID = "",
+            groupID = "",
+            sessionType = 1,
+            contentType = contentType,
+            content = entry.content.ifBlank { entry.text },
+            sendTime = entry.sendTime,
+            status = MessageStatus.FAILED,
+        )
+        return runCatching { MessageContent.preview(msg) }.getOrDefault("")
+            .ifBlank { entry.text.ifBlank { "[消息]" } }
+    }
+
     private companion object {
+        /** 置顶优先，其余按最后消息时间倒序 */
+        val CONVERSATION_ORDER = compareByDescending<ConversationItem> { it.isPinned }
+            .thenByDescending { it.previewTime }
         /** 首屏读取失败后的自动重试次数：断网冷启动要等 SDK 完成“本地优先”登录后才能读 aim.db */
         const val MAX_FIRST_LOAD_RETRIES = 8
         /** 重试间隔基数（毫秒），按次数线性放大：0.9s、1.8s、2.7s… 总计约 30 秒 */

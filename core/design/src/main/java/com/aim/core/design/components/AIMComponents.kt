@@ -1,6 +1,12 @@
 package com.aim.core.design.components
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,10 +59,13 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,6 +74,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +110,32 @@ private fun initials(name: String): String {
         return (words[0].take(1) + words[1].take(1)).uppercase()
     }
     return trimmed.take(2).uppercase()
+}
+
+/**
+ * 统一的图片/视频/文件加载占位符：使用产品提供的聊天气泡图标做轻微呼吸动画，
+ * 避免加载过程中出现空白或只剩生硬的转圈。
+ */
+@Composable
+fun AimLoadingPlaceholder(
+    modifier: Modifier = Modifier,
+    tint: Color? = null,
+    contentDescription: String? = "加载中",
+) {
+    val transition = rememberInfiniteTransition(label = "aimPlaceholder")
+    val alpha by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 750), repeatMode = RepeatMode.Reverse),
+        label = "aimPlaceholderAlpha",
+    )
+    Image(
+        painter = painterResource(com.aim.core.design.R.drawable.aim_placeholder),
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Fit,
+        colorFilter = tint?.let { ColorFilter.tint(it) },
+        modifier = modifier.alpha(alpha),
+    )
 }
 
 @Composable

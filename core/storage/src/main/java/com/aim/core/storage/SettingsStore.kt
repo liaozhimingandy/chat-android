@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.aim.core.model.CallHistoryEntry
+import com.aim.core.model.MessageStatus
 import com.aim.core.model.OutboxCodec
 import com.aim.core.model.OutboxEntry
 import com.aim.core.model.ServerConfig
@@ -384,6 +385,61 @@ class SettingsStore @Inject constructor(
     suspend fun clearOutbox(userID: String, conversationID: String) {
         if (userID.isBlank() || conversationID.isBlank()) return
         store.edit { p -> p.remove(outboxKey(userID, conversationID)) }
+    }
+
+    /**
+     * 当前账号所有会话本地发件箱里最近一条失败消息（按会话聚合）。
+     * 会话列表据此显示「发送失败」，不依赖消息是否已经写入 SDK 的会话快照。
+     */
+    fun outboxFailedEntries(userID: String): Flow<Map<String, OutboxEntry>> = store.data.map { p ->
+        if (userID.isBlank()) return@map emptyMap()
+        val prefix = "outbox_${hash(userID)}_"
+        val result = mutableMapOf<String, OutboxEntry>()
+        for ((key, value) in p.asMap()) {
+            if (!key.name.startsWith(prefix)) continue
+            val raw = value as? String ?: continue
+            OutboxCodec.decode(raw)
+                .filter { it.status == MessageStatus.FAILED }
+                .maxByOrNull { it.sendTime }
+                ?.let { result[it.conversationID] = it }
+        }
+        result
+    }
+
+    suspend fun outboxFailedOnce(userID: String): Map<String, OutboxEntry> {
+        if (userID.isBlank()) return emptyMap()
+        val prefix = "outbox_${hash(userID)}_"
+        val p = store.data.first()
+        val result = mutableMapOf<String, OutboxEntry>()
+        for ((key, value) in p.asMap()) {
+            if (!key.name.startsWith(prefix)) continue
+            val raw = value as? String ?: continue
+            OutboxCodec.decode(raw)
+                .filter { it.status == MessageStatus.FAILED }
+                .maxByOrNull { it.sendTime }
+                ?.let { result[it.conversationID] = it }
+        }
+        return result
+    }
+
+    /** 旧格式会话（`si_a_b`）并入 1.1 会话（`si_a$b`）时，把未送达的发件箱条目一起迁过去，重发仍然可用。 */
+    suspend fun migrateOutboxConversation(userID: String, fromConversationID: String, toConversationID: String) {
+        if (userID.isBlank() || fromConversationID.isBlank() || toConversationID.isBlank() ||
+            fromConversationID == toConversationID
+        ) return
+        store.edit { p ->
+            val fromKey = outboxKey(userID, fromConversationID)
+            val fromRaw = p[fromKey] ?: return@edit
+            val moved = OutboxCodec.decode(fromRaw)
+                .map { if (it.conversationID == fromConversationID) it.copy(conversationID = toConversationID) else it }
+            val toKey = outboxKey(userID, toConversationID)
+            val existing = OutboxCodec.decode(p[toKey] ?: "[]")
+            val merged = (existing.filterNot { old -> moved.any { it.localID == old.localID } } + moved)
+                .sortedBy { it.sendTime }
+                .takeLast(100)
+            p[toKey] = OutboxCodec.encode(merged)
+            p.remove(fromKey)
+        }
     }
 
     /** 当前账号在消息列表里清除「系统通知 / 登录提醒」的时间；仅本地生效，下一次新设备登录会再次提醒。 */

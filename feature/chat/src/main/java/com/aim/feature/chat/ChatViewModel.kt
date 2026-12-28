@@ -380,7 +380,7 @@ class ChatViewModel @Inject constructor(
             val uid = me
             if (uid.isBlank()) throw AimError(AimError.AUTH, "未登录")
             val isGroup = ConversationIds.isGroup(conversationID)
-            val peer = if (isGroup) ConversationIds.groupIdOf(conversationID) else ConversationIds.peerOf(conversationID, uid)
+            var peer = if (isGroup) ConversationIds.groupIdOf(conversationID) else ConversationIds.peerOf(conversationID, uid)
             var title = peer
             var face = ""
             var memberCount = 0
@@ -390,6 +390,12 @@ class ChatViewModel @Inject constructor(
             // 无网络时 SDK 可能还没登录成功：这里不直接抛错，先完全用本机会话/消息快照把聊天页撑起来。
             val online = NetworkStatus.online.value
             val client = if (online) runCatching { sdk.ensureClient() }.getOrNull() else null
+            if (!isGroup && peer.isBlank() && client != null) {
+                // 旧格式会话 ID 解析不出对端时，用 SDK 会话记录里的 user_id 兜底
+                peer = runCatching {
+                    client.im.conversations().firstOrNull { it.conversationID == conversationID }?.userID?.trim().orEmpty()
+                }.getOrDefault("")
+            }
             if (isGroup) {
                 runCatching { dissolvedRegistry.ensureLoaded(uid) }
                 // 无网络时跳过群资料 RPC，标题先用本地保留的群名/群聊，人数等联网后再补。
@@ -434,7 +440,10 @@ class ChatViewModel @Inject constructor(
             var initialGroupAtType = 0
             runCatching {
                 conversationRepo.refresh()
-                conversationRepo.state.value.items.firstOrNull { it.conversationID == conversationID }
+                conversationRepo.state.value.items.firstOrNull {
+                    it.conversationID == conversationID ||
+                        (!isGroup && peer.isNotBlank() && it.peerID == peer)
+                }
             }.getOrNull()?.let { item ->
                 initialUnread = item.unreadCount
                 savedDraft = item.draft

@@ -170,7 +170,17 @@ class MessageRepository @Inject constructor(
         val uid = sdk.currentUserID().ifBlank { throw AimError(AimError.AUTH, "未登录", source = "auth") }
         val isGroup = ConversationIds.isGroup(conversationID)
         val groupID = if (isGroup) ConversationIds.groupIdOf(conversationID) else ""
-        val peer = if (isGroup) "" else ConversationIds.peerOf(conversationID, uid)
+        var peer = if (isGroup) "" else ConversationIds.peerOf(conversationID, uid)
+        if (!isGroup && peer.isBlank()) {
+            // 兜底：1.0 遗留会话 ID 的格式无法纯字符串解析时，用 SDK 会话记录里的 user_id 作为对端
+            peer = withContext(Dispatchers.IO) {
+                runCatching {
+                    sdk.ensureClient().im.conversations()
+                        .firstOrNull { it.conversationID == conversationID }
+                        ?.userID?.trim().orEmpty()
+                }.getOrDefault("")
+            }
+        }
         if (!isGroup && peer.isBlank()) throw AimError(1001, "无法解析单聊会话对端")
         if (isGroup && groupID.isBlank()) throw AimError(1001, "无法解析群聊 ID")
 

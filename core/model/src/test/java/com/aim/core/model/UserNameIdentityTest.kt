@@ -27,7 +27,7 @@ class UserNameIdentityTest {
             nickname = "小明",
             userName = "zhangsan",
         )
-        assertEquals("@zhangsan", user.identityLabel)
+        assertEquals("zhangsan", user.identityLabel)
         // 昵称仍然是「小明」，用户名不替代昵称
         assertEquals("小明", user.displayName)
     }

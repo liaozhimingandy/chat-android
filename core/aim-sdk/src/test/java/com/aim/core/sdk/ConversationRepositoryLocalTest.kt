@@ -2,6 +2,8 @@ package com.aim.core.sdk
 
 import com.aim.core.common.AimError
 import com.aim.core.model.ConversationIds
+import com.aim.core.model.MessageStatus
+import com.aim.core.model.OutboxEntry
 import com.aim.core.model.RetainedGroup
 import com.aim.core.sdk.event.AimSdkEvent
 import com.aim.core.storage.SessionVault
@@ -11,11 +13,13 @@ import im.aim.sdk.AIMConversation
 import im.aim.sdk.ImApi
 import im.aim.sdk.UserApi
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +68,7 @@ class ConversationRepositoryLocalTest {
             conversation(cid("peer_b"), pinned = true, time = 100),
             conversation(cid("peer_c"), pinned = false, time = 200),
         ),
+        outboxFailed: Map<String, OutboxEntry> = emptyMap(),
     ): ConversationRepository {
         every { sdk.currentUserID() } returns currentUser
         every { sdk.connectionState } returns conn
@@ -80,6 +85,9 @@ class ConversationRepositoryLocalTest {
         coEvery { settings.hiddenConversations(any()) } returns emptySet()
         coEvery { settings.manualUnreadConversations(any()) } returns emptySet()
         coEvery { settings.mutedUntil(any()) } returns emptyMap()
+        coEvery { settings.outboxFailedOnce(any()) } returns outboxFailed
+        coEvery { settings.migrateOutboxConversation(any(), any(), any()) } returns Unit
+        every { settings.outboxFailedEntries(any()) } returns flowOf(outboxFailed)
         every { dissolved.retained } returns MutableStateFlow<Map<String, RetainedGroup>>(emptyMap())
         every { dissolved.isSelfQuit(any()) } returns false
         every { dissolved.isRetired(any()) } returns false
@@ -145,5 +153,33 @@ class ConversationRepositoryLocalTest {
         delay(150)
         assertEquals("换账号后只应显示新账号的会话", 1, repo.state.value.items.size)
         assertEquals(otherCid, repo.state.value.items.first().conversationID)
+    }
+
+    @Test
+    fun 旧格式单聊会话归并到新格式并展示本地发送失败() = runBlocking {
+        val legacyID = "si_${uid}_u_peer_old"
+        val canonicalID = ConversationIds.direct("u_peer_old", uid)
+        val legacy = conversation(legacyID, pinned = false, time = 100).copy(userID = "u_peer_old")
+        val failure = OutboxEntry(
+            localID = "local_failed_1",
+            conversationID = canonicalID,
+            kind = "text",
+            text = "发不出去",
+            content = "发不出去",
+            sendTime = 500,
+            status = MessageStatus.FAILED,
+            error = "发送失败",
+        )
+        val repo = repository(conversations = listOf(legacy), outboxFailed = mapOf(canonicalID to failure))
+        repo.refresh()
+        delay(150)
+        val items = repo.state.value.items
+        assertEquals("旧格式会话应归并成一条 1.1 会话", 1, items.size)
+        val item = items.first()
+        assertEquals(canonicalID, item.conversationID)
+        assertEquals("u_peer_old", item.peerID)
+        assertTrue("发件箱里未送达的消息要让消息页显示发送失败", item.failed)
+        assertEquals("发不出去", item.preview)
+        coVerify(atLeast = 1) { settings.migrateOutboxConversation(uid, legacyID, canonicalID) }
     }
 }

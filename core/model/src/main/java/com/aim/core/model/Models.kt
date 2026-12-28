@@ -13,7 +13,7 @@ data class AimUser(
     val displayName: String get() = nickname.ifBlank { userID }
 
     /** 有用户名时展示「用户名」，否则展示用户 ID —— 用户名不等于昵称，也不替代用户 ID。 */
-    val identityLabel: String get() = if (userName.isNotBlank()) "@$userName" else userID
+    val identityLabel: String get() = if (userName.isNotBlank()) userName else userID
 }
 
 object MentionTypes {
@@ -149,16 +149,34 @@ object ConversationIds {
     fun isGroup(conversationID: String): Boolean = conversationID.startsWith("sg_") ||
         conversationID.startsWith("g_")
 
-    /** 解析单聊会话的对方；非 1.1 格式返回空，调用方应改用会话记录里的 peerID。 */
+    /**
+     * 解析单聊会话的对方。1.1 格式 `si_<a>$<b>` 直接按 `$` 切分；
+     * 1.0 遗留的 `si_<a>_<b>`（用户 ID 自带 `u_`，不能盲切）以当前登录用户 `me` 为锚点兜底解析，
+     * 避免老会话里发消息时拿不到对端；仍解析不了返回空，调用方应改用会话记录里的 peerID。
+     */
     fun peerOf(conversationID: String, me: String): String {
         if (!conversationID.startsWith("si_")) return ""
-        val parts = conversationID.removePrefix("si_").split(SEP, limit = 2)
-        if (parts.size != 2 || parts[0].isEmpty() || parts[1].isEmpty()) return ""
-        return when (me) {
-            parts[0] -> parts[1]
-            parts[1] -> parts[0]
-            else -> ""
+        val rest = conversationID.removePrefix("si_")
+        val parts = rest.split(SEP, limit = 2)
+        if (parts.size == 2 && parts[0].isNotEmpty() && parts[1].isNotEmpty()) {
+            return when (me) {
+                parts[0] -> parts[1]
+                parts[1] -> parts[0]
+                else -> ""
+            }
         }
+        if (me.isBlank()) return ""
+        val prefix = "${me}_"
+        if (rest.startsWith(prefix)) {
+            val other = rest.removePrefix(prefix)
+            if (other.isNotEmpty()) return other
+        }
+        val suffix = "_$me"
+        if (rest.endsWith(suffix)) {
+            val other = rest.removeSuffix(suffix)
+            if (other.isNotEmpty()) return other
+        }
+        return ""
     }
 
     fun groupIdOf(conversationID: String): String = when {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -20,13 +21,11 @@ import com.aim.core.design.components.AimSettingItem
 import com.aim.core.design.components.AimSettingsGroup
 import com.aim.core.design.components.AimTopBar
 
-/** 发现页中真实存在的入口 ID；后续新增入口只需在这里登记，管理开关自动出现。 */
 const val DISCOVERY_SCAN = "scan"
 
-/**
- * 发现页管理：对齐微信「设置 → 通用 → 发现页管理」，关闭的入口不在「发现」页展示。
- * 只登记当前真实可用的入口，避免出现开关关闭后仍在页面上显示的情况。
- */
+/** 官方账号入口（发现页）。 */
+const val DISCOVERY_OFFICIAL = "official"
+
 @Composable
 fun DiscoveryManageScreen(
     onBack: () -> Unit,
@@ -39,13 +38,25 @@ fun DiscoveryManageScreen(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             AimSettingsGroup(
-                items = listOf(
+                items = listOfNotNull(
+                    if (OFFICIAL_ACCOUNTS_ENABLED) {
+                        AimSettingItem(
+                            icon = Icons.Rounded.Verified,
+                            title = "官方账号",
+                            trailing = {
+                                Switch(
+                                    checked = !s.hidden.contains(DISCOVERY_OFFICIAL),
+                                    onCheckedChange = { viewModel.toggleVisible(DISCOVERY_OFFICIAL) },
+                                )
+                            },
+                        )
+                    } else null,
                     AimSettingItem(
                         icon = Icons.Rounded.QrCodeScanner,
                         title = "扫一扫",
                         trailing = {
                             Switch(
-                                checked = DISCOVERY_SCAN !in s.hidden,
+                                checked = !s.hidden.contains(DISCOVERY_SCAN),
                                 onCheckedChange = { viewModel.toggleVisible(DISCOVERY_SCAN) },
                             )
                         },

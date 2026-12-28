@@ -23,18 +23,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EmojiEmotions
-import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
+import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -49,9 +47,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -71,19 +72,12 @@ private val EMOJIS = listOf(
     "🌹","☕","✅","❌","👌","🤝","✨","🚀","😎","🤩","😋","😬","🥳","😔","😤","🙌","💯","⭐",
 )
 
-private data class StickerTab(val id: String, val label: String)
-
-private val TABS = listOf(
-    StickerTab("emoji", "Emoji"),
-    StickerTab("recent", "最近"),
-    StickerTab("favorites", "收藏"),
-    StickerTab("packs", "我的"),
-    StickerTab("discover", "添加"),
-)
-
 /**
- * WeChat/Telegram-style sticker drawer. Docked below the input bar (does not cover messages).
- * Keeps existing Unicode emoji as ordinary text and adds real cross-platform Sticker packs.
+ * 参考微信的表情面板，分两部分：
+ * - 上部：当前分类下的表情包（Emoji / 最近 / 收藏 / 已安装表情包 / 表情市场列表）。
+ * - 底部：表情目录（分类栏，含已安装表情包图标），最后是「表情市场」按钮，点击后上部显示可安装的表情列表。
+ * 只保留内容与目录，不再展示包名标签、版本/协议、前移/后移/移除、刷新/清理缓存等次要信息；
+ * 排序、移除与缓存清理仍可在「我的 → 表情市场 → 管理」中完成。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -91,8 +85,8 @@ fun StickerPanel(
     state: ChatUiState,
     viewModel: ChatViewModel,
     canSendText: Boolean,
-    onOpenStickerMarket: () -> Unit = {},
-    onOpenStickerManage: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenStickerMarket: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenStickerManage: () -> Unit = {},
 ) {
     var detailPack by remember { mutableStateOf<StickerPack?>(null) }
     val activePack = remember(state.installedStickerPacks, state.stickerActivePackID) {
@@ -101,71 +95,7 @@ fun StickerPanel(
     val preview = state.stickerPreview
 
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().height(310.dp).padding(start = 8.dp, end = 8.dp, top = 4.dp),
-        ) {
-            // 左侧可横向滑动的分类；「市场 / 管理」固定在右侧，任何屏宽下都可见可点
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                LazyRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    items(TABS, key = { it.id }) { tab ->
-                    val selected = state.stickerTab == tab.id
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable {
-                            viewModel.selectStickerTab(tab.id)
-                            if (tab.id == "packs" && state.stickerActivePackID.isBlank()) {
-                                state.installedStickerPacks.firstOrNull()?.let { viewModel.selectStickerPack(it.packID) }
-                            }
-                        },
-                    ) {
-                        Text(
-                            tab.label,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                item {
-                    IconButton(onClick = viewModel::loadStickerState, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新表情包", modifier = Modifier.size(18.dp))
-                    }
-                }
-                if (tabNeedsClear(state.stickerTab)) {
-                    item {
-                        IconButton(onClick = viewModel::clearStickerCache, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Rounded.DeleteSweep, contentDescription = "清理表情缓存", modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-                }
-                // 快速进入表情市场 / 表情管理（与管理页排序保持同一份服务端状态）
-                Text(
-                    "市场",
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onOpenStickerMarket() }
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    "管理",
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onOpenStickerManage() }
-                        .padding(start = 2.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
+        Column(Modifier.fillMaxWidth().height(310.dp)) {
             val error = state.stickerError
             if (!error.isNullOrBlank()) {
                 Text(
@@ -174,7 +104,7 @@ fun StickerPanel(
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
                 )
             } else if (state.stickerOffline) {
                 Text(
@@ -183,11 +113,12 @@ fun StickerPanel(
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp),
                 )
             }
 
-            Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp)) {
+            // 上部：当前分类下的表情/表情包内容
+            Box(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)) {
                 when (state.stickerTab) {
                     "emoji" -> EmojiTab(state, viewModel, canSendText)
                     "recent" -> AssetGrid(
@@ -202,6 +133,93 @@ fun StickerPanel(
                     )
                     "packs" -> PacksTab(state, viewModel, activePack)
                     else -> DiscoverTab(state, viewModel) { detailPack = it }
+                }
+            }
+
+            // 底部：表情目录（分类栏），最后是表情市场按钮
+            Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    Modifier.fillMaxWidth().height(50.dp).padding(start = 4.dp, end = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        item(key = "cat_emoji") {
+                            StickerCategoryItem(selected = state.stickerTab == "emoji", onClick = {
+                                viewModel.selectStickerTab("emoji")
+                            }) {
+                                Icon(
+                                    Icons.Rounded.EmojiEmotions,
+                                    contentDescription = "Emoji",
+                                    tint = categoryTint(state.stickerTab == "emoji"),
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        item(key = "cat_recent") {
+                            StickerCategoryItem(selected = state.stickerTab == "recent", onClick = {
+                                viewModel.selectStickerTab("recent")
+                            }) {
+                                Icon(
+                                    Icons.Rounded.History,
+                                    contentDescription = "最近",
+                                    tint = categoryTint(state.stickerTab == "recent"),
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        item(key = "cat_favorites") {
+                            StickerCategoryItem(selected = state.stickerTab == "favorites", onClick = {
+                                viewModel.selectStickerTab("favorites")
+                            }) {
+                                Icon(
+                                    Icons.Rounded.Star,
+                                    contentDescription = "收藏",
+                                    tint = categoryTint(state.stickerTab == "favorites"),
+                                    modifier = Modifier.size(26.dp),
+                                )
+                            }
+                        }
+                        items(state.installedStickerPacks, key = { "cat_pack_${it.packID}" }) { pack ->
+                            val selected = state.stickerTab == "packs" && state.stickerActivePackID == pack.packID
+                            StickerCategoryItem(selected = selected, onClick = {
+                                viewModel.selectStickerPack(pack.packID)
+                            }) {
+                                PackCover(pack = pack, state = state, viewModel = viewModel, size = 30.dp)
+                            }
+                        }
+                    }
+                    // 表情市场：点击后上部显示可安装的表情列表
+                    val marketSelected = state.stickerTab == "discover"
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (marketSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).clickable {
+                            viewModel.selectStickerTab("discover")
+                        },
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Rounded.Storefront,
+                                contentDescription = null,
+                                tint = categoryTint(marketSelected),
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                "表情市场",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (marketSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (marketSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -230,7 +248,27 @@ fun StickerPanel(
     }
 }
 
-private fun tabNeedsClear(tab: String): Boolean = tab == "packs" || tab == "favorites"
+@Composable
+private fun categoryTint(selected: Boolean): Color =
+    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+
+@Composable
+private fun StickerCategoryItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
 
 @Composable
 private fun EmojiTab(state: ChatUiState, viewModel: ChatViewModel, canSendText: Boolean) {
@@ -300,11 +338,18 @@ fun StickerCell(asset: StickerAsset, state: ChatUiState, viewModel: ChatViewMode
             )
         } else if (!state.stickerSending.contains(asset.assetID)) {
             // Loading / degraded state: never crash, show a readable fallback.
-            Text(
-                if (state.stickerFailed.contains(asset.assetID)) "[表情]" else "…",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (state.stickerFailed.contains(asset.assetID)) {
+                Text(
+                    "[表情]",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                com.aim.core.design.components.AimLoadingPlaceholder(
+                    modifier = Modifier.fillMaxWidth(0.58f).aspectRatio(1f),
+                    contentDescription = "表情加载中",
+                )
+            }
         }
         if (state.stickerSending.contains(asset.assetID)) {
             CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -342,50 +387,32 @@ fun rememberCachedStickerPath(
     return path
 }
 
+/** 已安装表情包：只展示当前分类下表情本身，包信息/排序/移除统一收在「我的 → 表情市场 → 管理」。 */
 @Composable
 private fun PacksTab(state: ChatUiState, viewModel: ChatViewModel, activePack: StickerPack?) {
     val packs = state.installedStickerPacks
     if (packs.isEmpty()) {
-        Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("还没有添加表情包", style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { viewModel.selectStickerTab("discover") }) { Text("去添加表情包") }
+        Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
+            Text(
+                "还没有安装表情包，点下方「表情市场」挑选安装",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         return
     }
-    Column(Modifier.fillMaxWidth()) {
-        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(packs, key = { it.packID }) { pack ->
-                val selected = pack.packID == activePack?.packID
-                AssistChip(
-                    onClick = { viewModel.selectStickerPack(pack.packID) },
-                    label = { Text(pack.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    leadingIcon = if (selected) ({ Icon(Icons.Rounded.EmojiEmotions, contentDescription = null, modifier = Modifier.size(16.dp)) }) else null,
-                )
-            }
+    if (activePack == null) {
+        Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
+            Text("请在下方表情目录选择表情包", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (activePack != null) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${activePack.name} · ${activePack.stickers.size} 个 · v${activePack.version} · ${activePack.license}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { viewModel.moveStickerPack(activePack.packID, up = true) }) { Text("前移") }
-                TextButton(onClick = { viewModel.moveStickerPack(activePack.packID, up = false) }) { Text("后移") }
-                TextButton(onClick = { viewModel.removeStickerPack(activePack.packID) }) { Text("移除") }
-            }
-            if (activePack.stickers.isEmpty()) {
-                Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                    Text("该表情包暂无可用表情，点击刷新重试", style = MaterialTheme.typography.bodySmall)
-                }
-            } else {
-                AssetGrid(activePack.stickers, state, viewModel, emptyText = "暂无表情")
-            }
+        return
+    }
+    if (activePack.stickers.isEmpty()) {
+        Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+            Text("该表情包暂无可用表情，点击刷新重试", style = MaterialTheme.typography.bodySmall)
         }
+    } else {
+        AssetGrid(activePack.stickers, state, viewModel, emptyText = "暂无表情")
     }
 }
 
@@ -400,7 +427,7 @@ private fun DiscoverTab(state: ChatUiState, viewModel: ChatViewModel, onDetail: 
     if (state.stickerCatalog.isEmpty()) {
         Box(Modifier.fillMaxWidth().height(190.dp), contentAlignment = Alignment.Center) {
             Text(
-                if (state.stickerOffline) "当前离线，已下载的表情包仍可在「我的」使用" else "表情包服务暂不可用，不影响聊天",
+                if (state.stickerOffline) "当前离线，已下载的表情包仍可在下方表情目录使用" else "表情包服务暂不可用，不影响聊天",
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -440,7 +467,7 @@ private fun DiscoverTab(state: ChatUiState, viewModel: ChatViewModel, onDetail: 
 }
 
 @Composable
-private fun PackCover(pack: StickerPack, state: ChatUiState, viewModel: ChatViewModel) {
+private fun PackCover(pack: StickerPack, state: ChatUiState, viewModel: ChatViewModel, size: Dp = 52.dp) {
     val asset = StickerAsset(
         assetID = pack.coverAssetID,
         packID = pack.packID,
@@ -450,14 +477,15 @@ private fun PackCover(pack: StickerPack, state: ChatUiState, viewModel: ChatView
         source = "official",
     )
     val path = rememberCachedStickerPath(asset, state, viewModel, forceThumbnail = true)
+    val inner = (size - 8.dp).coerceAtLeast(16.dp)
     Box(
-        Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+        Modifier.size(size).clip(RoundedCornerShape(if (size <= 32.dp) 7.dp else 10.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         if (path.isNotBlank() && File(path).exists()) {
-            AsyncImage(model = File(path), contentDescription = pack.name, contentScale = ContentScale.Fit, modifier = Modifier.size(44.dp))
+            AsyncImage(model = File(path), contentDescription = pack.name, contentScale = ContentScale.Fit, modifier = Modifier.size(inner))
         } else {
-            Text("🧩", fontSize = 24.sp)
+            Text("🧩", fontSize = if (size <= 32.dp) 15.sp else 24.sp)
         }
     }
 }
@@ -517,7 +545,10 @@ private fun StickerPreviewDialog(
                     if (path.isNotBlank() && File(path).exists()) {
                         AsyncImage(model = File(path), contentDescription = asset.altText, contentScale = ContentScale.Fit, modifier = Modifier.size(190.dp))
                     } else {
-                        Text(asset.altText, style = MaterialTheme.typography.titleMedium)
+                        com.aim.core.design.components.AimLoadingPlaceholder(
+                            modifier = Modifier.size(116.dp),
+                            contentDescription = asset.altText.ifBlank { "表情加载中" },
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))

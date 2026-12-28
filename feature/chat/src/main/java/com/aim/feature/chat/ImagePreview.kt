@@ -55,6 +55,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.aim.core.common.MediaUrl
+import com.aim.core.design.components.AimLoadingPlaceholder
 import com.aim.feature.chat.media.MediaSaveTask
 import com.aim.core.model.MessageBody
 
@@ -169,7 +170,13 @@ fun ImagePreviewDialog(
                         )
                     }
                 }
-                if (loading && !failed) CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+                if (loading && !failed) {
+                    AimLoadingPlaceholder(
+                        modifier = Modifier.align(Alignment.Center).size(116.dp),
+                        tint = Color.White.copy(alpha = 0.82f),
+                        contentDescription = "图片加载中",
+                    )
+                }
                 if (failed) {
                     androidx.compose.foundation.layout.Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
