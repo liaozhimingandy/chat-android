@@ -188,6 +188,9 @@ class ChatViewModel @Inject constructor(
     private val pendingContents = mutableMapOf<String, String>()
     private val revokingIDs = mutableSetOf<String>()
     private var draftSaveJob: Job? = null
+    private var infoHistoryJob: Job? = null
+    /** 每次重载首屏递增；旧加载在任意挂起点之后必须校验代次，避免旧结果覆盖新状态或实时消息。 */
+    private var loadGeneration = 0
     private var lastSavedDraft: String? = null
     private var oldestLoadedCursor: String = ""
     private var recorder: MediaRecorder? = null
@@ -307,7 +310,7 @@ class ChatViewModel @Inject constructor(
                 }
             }
         }
-        viewModelScope.launch { loadInfoAndHistory() }
+        reloadInfoAndHistory()
         viewModelScope.launch { loadStickerState() }
         viewModelScope.launch {
             sdk.events.collect { event ->
@@ -367,7 +370,7 @@ class ChatViewModel @Inject constructor(
                         // Token 过期/失效后在后台自动续期并重新登录成功：把当前会话重新加载一遍，
                         // 避免恢复前打开聊天页时读不到数据而停在错误/空白状态
                         if (event.type == "sdk.login") {
-                            viewModelScope.launch { loadInfoAndHistory() }
+                            reloadInfoAndHistory()
                         }
                     }
                     else -> Unit
@@ -376,10 +379,17 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadInfoAndHistory() = withContext(Dispatchers.IO) {
+    private fun reloadInfoAndHistory() {
+        val gen = ++loadGeneration
+        infoHistoryJob?.cancel()
+        infoHistoryJob = viewModelScope.launch { loadInfoAndHistory(gen) }
+    }
+
+    private suspend fun loadInfoAndHistory(gen: Int) = withContext(Dispatchers.IO) {
         try {
             val uid = me
             if (uid.isBlank()) throw AimError(AimError.AUTH, "未登录")
+            val isCurrent = { gen == loadGeneration && me == uid }
             val isGroup = ConversationIds.isGroup(conversationID)
             var peer = if (isGroup) ConversationIds.groupIdOf(conversationID) else ConversationIds.peerOf(conversationID, uid)
             val online = NetworkStatus.online.value
@@ -437,6 +447,7 @@ class ChatViewModel @Inject constructor(
                 .getOrElse { e ->
                     if (dissolved) com.aim.core.model.MessagePage(emptyList(), true) else throw e
                 }
+            if (!isCurrent()) return@withContext
             val messages = page.messages.dropStaleLocalRows()
             oldestLoadedCursor = page.nextCursor
             val divider = if (initialUnread > 0) (messages.size - initialUnread).coerceAtLeast(0) else -1
@@ -449,21 +460,40 @@ class ChatViewModel @Inject constructor(
             } else ""
             val adoptedDraft = _state.value.draft.ifBlank { savedDraft }
             // 先让用户看到本地消息并恢复输入/操作；loading=false 后不再有整页遮罩。
-            _state.update { it.copy(
-                isGroup = isGroup, peerID = peer, title = title, faceURL = face, memberCount = memberCount,
-                groupDissolved = dissolved,
-                groupKicked = kicked,
-                messages = messages, loading = false, isEnd = page.isEnd, unreadDividerIndex = divider,
-                draft = adoptedDraft,
-                muted = muted, isPinned = pinned,
-                mediaBaseUrl = mediaBase.ifBlank { it.mediaBaseUrl },
-                jumpToMessageKey = jumpKey,
-            ) }
+            _state.update { current ->
+                // 本地历史读取期间可能已经收到实时新消息/撤回事件：合并而不是整表覆盖。
+                val existing = current.messages.associateBy { it.clientMsgID.ifBlank { it.serverMsgID } }
+                val localKeys = messages.map { it.clientMsgID.ifBlank { it.serverMsgID } }.toSet()
+                val merged = buildList {
+                    messages.forEach { local ->
+                        val key = local.clientMsgID.ifBlank { local.serverMsgID }
+                        val old = existing[key]
+                        add(if (old != null) mergeServerMessage(old, local) else local)
+                    }
+                    current.messages.forEach { old ->
+                        val key = old.clientMsgID.ifBlank { old.serverMsgID }
+                        if (key !in localKeys) add(old)
+                    }
+                }.associateBy { it.clientMsgID.ifBlank { it.serverMsgID } }.values.sortedBy { it.sendTime }
+                current.copy(
+                    isGroup = isGroup, peerID = peer, title = title, faceURL = face, memberCount = memberCount,
+                    groupDissolved = dissolved,
+                    groupKicked = kicked,
+                    messages = merged.dropStaleLocalRows(), loading = false, isEnd = page.isEnd, unreadDividerIndex = divider,
+                    draft = adoptedDraft,
+                    muted = muted, isPinned = pinned,
+                    mediaBaseUrl = mediaBase.ifBlank { current.mediaBaseUrl },
+                    jumpToMessageKey = jumpKey,
+                )
+            }
+            if (!isCurrent()) return@withContext
             if (lastSavedDraft == null) lastSavedDraft = savedDraft
             restoreOutbox(uid, peer)
+            if (!isCurrent()) return@withContext
 
             // 以下全部是非关键路径：远程资料、回应汇总、群成员、已读回执，异步补全不阻塞聊天。
             runCatching { syncReactionsNow() }
+            if (!isCurrent()) return@withContext
             if (isGroup && !dissolved) loadMentionMembers()
             viewModelScope.launch { runCatching { conversationRepo.markRead(conversationID) } }
 
@@ -471,6 +501,7 @@ class ChatViewModel @Inject constructor(
             if (online) {
                 if (isGroup) {
                     val g = runCatching { sdk.ensureClient().im.groupsInfo(listOf(peer)).firstOrNull() }.getOrNull()
+                    if (!isCurrent()) return@withContext
                     dissolved = dissolvedRegistry.isRetired(peer) || g?.status == GROUP_STATUS_DISMISSED
                     kicked = dissolvedRegistry.isKicked(peer)
                     g?.groupName?.takeIf { it.isNotBlank() }?.let { dissolvedRegistry.rememberGroup(peer, it) }
@@ -486,6 +517,7 @@ class ChatViewModel @Inject constructor(
                     val u = runCatching { sdk.ensureClient().user.usersInfo(listOf(peer)).firstOrNull() }
                         .onFailure { lookupError = it }
                         .getOrNull()
+                    if (!isCurrent()) return@withContext
                     // 网络异常时沿用会话列表里的昵称，不要把「连不上」说成「账号不存在」
                     if (u == null && lookupError == null) {
                         warning = "对方账号不存在或已注销，无法发送消息；请从通讯录选择有效的联系人"
@@ -493,10 +525,11 @@ class ChatViewModel @Inject constructor(
                     if (u?.nickname?.isNotBlank() == true) title = u.nickname
                     if (!u?.faceURL.isNullOrBlank()) face = u?.faceURL.orEmpty()
                 }
+                runCatching { conversationRepo.refresh() }
+                if (!isCurrent()) return@withContext
                 var refreshedMuted = _state.value.muted
                 var refreshedPinned = _state.value.isPinned
                 var saved = lastSavedDraft ?: savedDraft
-                runCatching { conversationRepo.refresh() }
                 conversationRepo.state.value.items.firstOrNull {
                     it.conversationID == conversationID ||
                         (!isGroup && peer.isNotBlank() && it.peerID == peer)
@@ -746,9 +779,13 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun refreshLatest() {
         if (_state.value.loading) return
-        runCatching {
-            val page = messageRepo.loadHistory(conversationID, "", 30)
-            val existing = _state.value.messages.associateBy { it.clientMsgID.ifBlank { it.serverMsgID } }
+        val gen = loadGeneration
+        val uid = me
+        val page = runCatching { messageRepo.loadHistory(conversationID, "", 30) }.getOrNull() ?: return
+        if (gen != loadGeneration || me != uid) return
+        // 基于最新的 state 合并，await 期间到达的实时消息/撤回不会被旧快照覆盖。
+        _state.update { current ->
+            val existing = current.messages.associateBy { it.clientMsgID.ifBlank { it.serverMsgID } }
             val serverKeys = page.messages.map { it.clientMsgID.ifBlank { it.serverMsgID } }.toSet()
             val merged = buildList {
                 page.messages.forEach { server ->
@@ -756,12 +793,12 @@ class ChatViewModel @Inject constructor(
                     val old = existing[key]
                     add(if (old != null) mergeServerMessage(old, server) else server)
                 }
-                _state.value.messages.forEach { old ->
+                current.messages.forEach { old ->
                     val key = old.clientMsgID.ifBlank { old.serverMsgID }
                     if (key !in serverKeys) add(old)
                 }
             }.associateBy { it.clientMsgID.ifBlank { it.serverMsgID } }.values.sortedBy { it.sendTime }
-            _state.value = _state.value.copy(messages = merged.dropStaleLocalRows(), error = null)
+            current.copy(messages = merged.dropStaleLocalRows(), error = null)
         }
     }
 
@@ -854,8 +891,12 @@ class ChatViewModel @Inject constructor(
     fun refresh() {
         viewModelScope.launch {
             _state.value = _state.value.copy(loading = _state.value.messages.isEmpty(), error = null)
-            if (_state.value.messages.isEmpty()) loadInfoAndHistory() else refreshLatest()
-            runCatching { syncReactionsNow() }
+            if (_state.value.messages.isEmpty()) {
+                reloadInfoAndHistory()
+            } else {
+                refreshLatest()
+                runCatching { syncReactionsNow() }
+            }
         }
     }
 
@@ -996,19 +1037,25 @@ class ChatViewModel @Inject constructor(
     fun loadMore() {
         val s = _state.value
         if (s.loading || s.loadingMore || s.isEnd || oldestLoadedCursor.isBlank()) return
+        val gen = loadGeneration
+        val cursor = oldestLoadedCursor
+        // 先同步占用 loadingMore，避免同一帧重复触发分页；之后一律用 update 修改状态，保留并发的实时消息。
+        _state.update { it.copy(loadingMore = true) }
         viewModelScope.launch {
-            _state.value = s.copy(loadingMore = true)
-            runCatching { messageRepo.loadHistory(conversationID, oldestLoadedCursor, 30) }
-                .onSuccess { page ->
-                    val merged = (page.messages + _state.value.messages)
+            val result = runCatching { messageRepo.loadHistory(conversationID, cursor, 30) }
+            if (gen != loadGeneration) return@launch
+            result.onSuccess { page ->
+                if (page.nextCursor.isNotBlank()) oldestLoadedCursor = page.nextCursor
+                _state.update { current ->
+                    val merged = (page.messages + current.messages)
                         .associateBy { it.clientMsgID.ifBlank { it.serverMsgID } }.values
                         .sortedBy { it.sendTime }
-                    if (page.nextCursor.isNotBlank()) oldestLoadedCursor = page.nextCursor
-                    _state.value = _state.value.copy(messages = merged.dropStaleLocalRows(), isEnd = page.isEnd, loadingMore = false)
+                    current.copy(messages = merged.dropStaleLocalRows(), isEnd = page.isEnd, loadingMore = false)
                 }
-                .onFailure {
-                    _state.value = _state.value.copy(loadingMore = false, error = sdk.mapError(it).message)
-                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                _state.update { it.copy(loadingMore = false, error = sdk.mapError(error).message) }
+            }
         }
     }
 
