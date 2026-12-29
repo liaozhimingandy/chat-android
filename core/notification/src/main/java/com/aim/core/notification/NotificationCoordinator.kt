@@ -37,6 +37,7 @@ class NotificationCoordinator @Inject constructor(
     private val settings: SettingsStore,
     private val helper: NotificationHelper,
     private val conversations: ConversationRepository,
+    private val avatarLoader: NotificationAvatarLoader,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val messageMutex = Mutex()
@@ -175,6 +176,13 @@ class NotificationCoordinator @Inject constructor(
             return@withLock
         }
         // 后台：提示音交给 Android 通知渠道播放 message.wav。
+        // 通知栏大图标使用发送者头像；关闭预览时不加载头像，避免锁屏泄露联系人身份。
+        val avatarURL = when {
+            !preview -> null
+            m.senderFaceURL.isNotBlank() -> m.senderFaceURL
+            else -> item?.faceURL?.takeIf { it.isNotBlank() }
+        }
+        val avatar = avatarURL?.let { avatarLoader.load(it) }
         val posted = helper.postMessage(
             accountID = me,
             conversationID = convID,
@@ -186,6 +194,7 @@ class NotificationCoordinator @Inject constructor(
             previewVisible = preview,
             soundViaChannel = policy.sound && soundEnabled,
             vibrate = policy.vibrate && vibrateSetting,
+            avatar = avatar,
         )
         android.util.Log.d(TAG, "policy=${policy.reason} sound=${policy.sound && soundEnabled} posted=$posted conv=$convID")
     }
@@ -208,15 +217,18 @@ class NotificationCoordinator @Inject constructor(
                 if (!settings.notificationsEnabled.first()) return
                 AimSoundPlayer.startIncomingRing(callID)
                 val caller = data.callerID
-                val name = runCatching {
-                    sdk.ensureClient().user.usersInfo(listOf(caller)).firstOrNull()?.nickname
-                }.getOrNull().orEmpty().ifBlank { caller.ifBlank { "AIM 来电" } }
+                val profile = runCatching {
+                    sdk.ensureClient().user.usersInfo(listOf(caller)).firstOrNull()
+                }.getOrNull()
+                val name = profile?.nickname.orEmpty().ifBlank { caller.ifBlank { "AIM 来电" } }
+                val avatar = profile?.faceURL?.takeIf { it.isNotBlank() }?.let { avatarLoader.load(it) }
                 helper.postIncomingCall(
                     accountID = me,
                     callID = callID,
                     title = name,
                     video = data.video || data.callType == 2,
                     groupCall = false,
+                    avatar = avatar,
                 )
             }
             type == "rtc.group.call.incoming" -> {
@@ -224,15 +236,18 @@ class NotificationCoordinator @Inject constructor(
                 if (!settings.notificationsEnabled.first()) return
                 AimSoundPlayer.startIncomingRing(callID)
                 val groupID = data.groupID
-                val groupName = runCatching {
-                    sdk.ensureClient().im.groupsInfo(listOf(groupID)).firstOrNull()?.groupName
-                }.getOrNull().orEmpty().ifBlank { groupID.ifBlank { "群通话" } }
+                val group = runCatching {
+                    sdk.ensureClient().im.groupsInfo(listOf(groupID)).firstOrNull()
+                }.getOrNull()
+                val groupName = group?.groupName.orEmpty().ifBlank { groupID.ifBlank { "群通话" } }
+                val avatar = group?.faceURL?.takeIf { it.isNotBlank() }?.let { avatarLoader.load(it) }
                 helper.postIncomingCall(
                     accountID = me,
                     callID = callID,
                     title = groupName,
                     video = data.video || data.callType == 2,
                     groupCall = true,
+                    avatar = avatar,
                 )
             }
             isTerminalOrAnswered(type) && callID.isNotBlank() -> {

@@ -7,6 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Shader
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
@@ -114,6 +119,36 @@ class NotificationHelper @Inject constructor(
         return if (res != 0) res else context.applicationInfo.icon
     }
 
+    /**
+     * 系统通知栏右侧的「大图标」使用发送者头像。
+     * 通知系统会按自身风格裁切，这里先居中裁成方形并切成圆形，避免不同厂商 ROM 把头像压扁或显示白边。
+     * 原 Bitmap 由 Coil 缓存持有，不能在这里 recycle。
+     */
+    private fun avatarLargeIcon(source: Bitmap?): Bitmap? {
+        if (source == null || source.isRecycled || source.width <= 0 || source.height <= 0) return null
+        val size = 128
+        val scale = maxOf(size.toFloat() / source.width, size.toFloat() / source.height)
+        val scaledW = (source.width * scale).toInt().coerceAtLeast(size)
+        val scaledH = (source.height * scale).toInt().coerceAtLeast(size)
+        val scaled = Bitmap.createScaledBitmap(source, scaledW, scaledH, true)
+        val cropped = Bitmap.createBitmap(
+            scaled,
+            ((scaled.width - size) / 2).coerceAtLeast(0),
+            ((scaled.height - size) / 2).coerceAtLeast(0),
+            size,
+            size,
+        )
+        val output = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = BitmapShader(cropped, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        canvas.drawOval(0f, 0f, size.toFloat(), size.toFloat(), paint)
+        if (cropped !== scaled) cropped.recycle()
+        if (scaled !== source) scaled.recycle()
+        return output
+    }
+
     private fun launchIntentForApp(accountID: String, conversationID: String = "", openCall: Boolean = false, callID: String = ""): Intent {
         val launch = (context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -136,6 +171,7 @@ class NotificationHelper @Inject constructor(
         previewVisible: Boolean,
         soundViaChannel: Boolean,
         vibrate: Boolean = true,
+        avatar: Bitmap? = null,
     ): Boolean {
         if (!canPost() || accountID.isBlank() || conversationID.isBlank()) {
             android.util.Log.d(
@@ -193,6 +229,10 @@ class NotificationHelper @Inject constructor(
         if (channel == CHANNEL_MESSAGES_SILENT) {
             builder.setSilent(true)
         }
+        // 关闭通知预览时隐藏头像和消息内容，避免锁屏直接暴露联系人身份。
+        if (previewVisible) {
+            avatarLargeIcon(avatar)?.let { builder.setLargeIcon(it) }
+        }
         val notification = builder.build()
         return runCatching {
             NotificationManagerCompat.from(context).notify(accountID, requestCode, notification)
@@ -214,6 +254,7 @@ class NotificationHelper @Inject constructor(
         title: String,
         video: Boolean,
         groupCall: Boolean,
+        avatar: Bitmap? = null,
     ): Boolean {
         if (!canPost() || accountID.isBlank() || callID.isBlank()) return false
         val openIntent = launchIntentForApp(accountID, openCall = true, callID = callID)
@@ -249,7 +290,7 @@ class NotificationHelper @Inject constructor(
         )
         val typeText = if (video) "视频通话" else "语音通话"
         val callLabel = if (groupCall) "群$typeText" else typeText
-        val notification = NotificationCompat.Builder(context, CHANNEL_CALLS)
+        val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(smallIcon())
             .setContentTitle(title.ifBlank { "AIM 来电" })
             .setContentText("邀请你进行$callLabel")
@@ -261,7 +302,8 @@ class NotificationHelper @Inject constructor(
             .setContentIntent(contentPi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "拒绝", rejectPi)
             .addAction(android.R.drawable.ic_menu_call, "接听", acceptPi)
-            .build()
+        avatarLargeIcon(avatar)?.let { builder.setLargeIcon(it) }
+        val notification = builder.build()
         return runCatching {
             NotificationManagerCompat.from(context).notify(accountID, CALL_NOTIFY_ID, notification)
             true
