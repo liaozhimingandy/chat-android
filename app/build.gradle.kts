@@ -123,6 +123,24 @@ android {
                 signingConfigs.getByName("debug")
             }
         }
+        /**
+         * 同机双开测试包：与正式测试包使用不同 applicationId（com.alsoapp.aim.test），
+         * 拥有独立 UID、私有数据目录、登录态与本地数据库，可同时安装并登录两个账号验证互通。
+         * 注意：Android applicationId 每一段只允许字母、数字、下划线，不能使用连字符 `-`，
+         * 因此这里不能用 com.alsoapp.aim-test。
+         */
+        create("coexist") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".test"
+            matchingFallbacks += listOf("debug")
+            resValue("string", "app_name", "AIM互通测试")
+            buildConfigField("String", "AIM_APP_NAME", "\"AIM互通测试\"")
+        }
+    }
+    sourceSets {
+        getByName("coexist") {
+            java.srcDir("src/debug/java")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
