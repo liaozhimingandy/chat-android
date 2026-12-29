@@ -137,7 +137,13 @@ class NotificationHelper @Inject constructor(
         soundViaChannel: Boolean,
         vibrate: Boolean = true,
     ): Boolean {
-        if (!canPost() || accountID.isBlank() || conversationID.isBlank()) return false
+        if (!canPost() || accountID.isBlank() || conversationID.isBlank()) {
+            android.util.Log.d(
+                "AimNotif",
+                "postMessage skipped: canPost=${canPost()} account=${accountID.isNotBlank()} conversation=${conversationID.isNotBlank()}",
+            )
+            return false
+        }
         val key = "$accountID|$conversationID"
         val displayBody = if (previewVisible) body.ifBlank { "你收到一条新消息" } else "你收到一条新消息"
         val displaySender = if (previewVisible) sender.ifBlank { conversationTitle } else "AIM"

@@ -99,7 +99,10 @@ class NotificationCoordinator @Inject constructor(
         // Own messages never trigger incoming message notifications or sounds.
         if (m.isMine || m.sendID == me) return@withLock
         val enabled = settings.notificationsEnabled.first()
-        if (!enabled) return@withLock
+        if (!enabled) {
+            android.util.Log.d(TAG, "skip: notifications disabled account=$me")
+            return@withLock
+        }
         val dnd = settings.dndEnabled.first()
         val soundEnabled = settings.messageSoundEnabled.first()
         val preview = settings.notificationPreviewEnabled.first()
@@ -108,7 +111,13 @@ class NotificationCoordinator @Inject constructor(
         // 过滤掉"给自己"的会话（AIM ID Standard 1.1：si_<a>$<b>，自己与自己会得到 si_me$me）。
         if (convID.isBlank() || convID == ConversationIds.direct(me, me)) return@withLock
         // The conversation currently visible in the foreground suppresses duplicate alerts.
-        if (AimAppState.appInForeground && AimAppState.currentConversationID == convID) return@withLock
+        val appInForeground = AimAppState.appInForeground
+        val visibleConversation = AimAppState.currentConversationID
+        android.util.Log.d(TAG, "incoming conv=$convID account=$me fg=$appInForeground visible=$visibleConversation")
+        if (appInForeground && visibleConversation == convID) {
+            android.util.Log.d(TAG, "skip: foreground conversation conv=$convID")
+            return@withLock
+        }
 
         var item = conversations.state.value.items.firstOrNull { it.conversationID == convID }
         if (item == null) {
@@ -145,26 +154,28 @@ class NotificationCoordinator @Inject constructor(
         // 「这条消息该不该提醒」统一由 SDK 判定（im.notificationPolicy）：接收选项、静音、
         // 免打扰、被 @ 时恢复提醒、前台会话抑制这些规则在 Android / iOS 共用同一份实现。
         // 端上只负责把用户偏好（总开关/提示音/振动）和当前状态填进请求，再落地通知栏与声音。
+        val foregroundConversationID = if (appInForeground) AimAppState.currentConversationID.orEmpty() else ""
         val policy = runCatching {
             sdk.ensureClient().im.notificationPolicy(
                 JSONObject()
                     .put("conversationID", convID)
                     .put("recvMsgOpt", if (muted) 2 else 0)
                     .put("groupAtType", if (atMe) 1 else 0)
-                    .put("foregroundConversationID", AimAppState.currentConversationID.orEmpty())
-                    .put("appInForeground", AimAppState.appInForeground)
+                    .put("foregroundConversationID", foregroundConversationID)
+                    .put("appInForeground", appInForeground)
                     .put("nowMS", time)
                     // Android 侧免打扰目前只有开关、没有时段：SDK 里 start==end 表示「全天」
                     .put("dnd", JSONObject().put("enabled", dnd).put("startMinute", 0).put("endMinute", 0)),
             )
         }.getOrNull()
         if (policy == null || !policy.notify) {
+            android.util.Log.d(TAG, "policy suppressed conv=$convID reason=${policy?.reason ?: "error"}")
             // 微信行为：正在看这个会话时不推通知栏，只给应用内提示音（静音会话不发提示音）。
             if (policy?.reason == "foreground_conversation" && soundEnabled && !muted) AimSoundPlayer.playMessage()
             return@withLock
         }
         // 后台：提示音交给 Android 通知渠道播放 message.wav。
-        helper.postMessage(
+        val posted = helper.postMessage(
             accountID = me,
             conversationID = convID,
             conversationTitle = notificationTitle,
@@ -176,6 +187,11 @@ class NotificationCoordinator @Inject constructor(
             soundViaChannel = policy.sound && soundEnabled,
             vibrate = policy.vibrate && vibrateSetting,
         )
+        android.util.Log.d(TAG, "policy=${policy.reason} sound=${policy.sound && soundEnabled} posted=$posted conv=$convID")
+    }
+
+    private companion object {
+        const val TAG = "AimNotif"
     }
 
     private suspend fun handleRtc(event: AimSdkEvent.Rtc) {

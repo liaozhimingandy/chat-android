@@ -261,6 +261,32 @@ private fun MainNavigation(
     val permissionScope = rememberCoroutineScope()
     var pendingCallAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var pendingCallVideo by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted) {
+            permissionScope.launch {
+                snackbarHostState.showSnackbar(
+                    "未开启系统通知权限，将无法收到新消息和来电提醒，可稍后在「我的-设置-通知」中开启",
+                )
+            }
+        }
+    }
+
+    // New installs (including coexist test builds) start with POST_NOTIFICATIONS denied on
+    // Android 13+. Ask once after entering the signed-in home so background message and call
+    // notifications are not silently dropped; later attempts go through the notification settings page.
+    LaunchedEffect(me) {
+        if (me.isBlank() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (context.checkSelfPermission(permission) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return@LaunchedEffect
+        }
+        val prefs = context.getSharedPreferences("aim_notification_prompt", android.content.Context.MODE_PRIVATE)
+        if (prefs.getBoolean("post_notifications_requested", false)) return@LaunchedEffect
+        prefs.edit().putBoolean("post_notifications_requested", true).apply()
+        notificationPermissionLauncher.launch(permission)
+    }
     val callPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { result ->
