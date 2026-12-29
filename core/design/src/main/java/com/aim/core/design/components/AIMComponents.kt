@@ -147,11 +147,13 @@ fun AimAvatar(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = CircleShape,
     badge: (@Composable BoxScope.() -> Unit)? = null,
-    /** 仅用于官方身份判定：AIM 团队固定展示与 App 启动图标一致的头像，不依赖昵称/上传头像。 */
+    /** 官方身份判定：AIM 团队优先使用服务端配置的头像链接，未配置时才回退 App 启动图标。 */
     userId: String? = null,
 ) {
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
-        if (AimTeamAccount.isAimTeam(userId)) {
+        val rawUrl = url?.trim().orEmpty()
+        val useAppIconFallback = AimTeamAccount.isAimTeam(userId) && rawUrl.isBlank()
+        if (useAppIconFallback) {
             Surface(
                 modifier = Modifier.fillMaxSize().clip(shape),
                 shape = shape,
@@ -165,7 +167,6 @@ fun AimAvatar(
                 )
             }
         } else {
-            val rawUrl = url?.trim().orEmpty()
             val imageModel = if (rawUrl.isBlank()) "" else {
                 com.aim.core.common.MediaUrl.resolve(rawUrl, com.aim.core.common.AimRuntimeConfig.mediaBaseUrl)
             }

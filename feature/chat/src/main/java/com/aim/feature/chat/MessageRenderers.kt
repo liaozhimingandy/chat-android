@@ -127,6 +127,8 @@ fun ChatMessageRow(
     onExpandText: ((String, String) -> Unit)? = null,
     /** 单聊对方标题，用于服务端没带 senderNickname 的消息（如通话记录）兜底头像/名字，避免露出用户 ID */
     peerName: String = "",
+    /** 单聊对方最新头像；AIM 团队头像以服务端当前资料为准，老消息也不使用历史空头像。 */
+    peerFaceURL: String = "",
     /**
      * 群聊成员展示名：userID -> 展示名。优先级由上层装配为
      * 「好友备注 > 群内昵称 > 用户昵称」，服务端消息体里只带用户昵称，靠这张表纠正。
@@ -179,10 +181,15 @@ fun ChatMessageRow(
     val callClickHandler = onCallRecordClick
     val callRecordClick: (() -> Unit)? =
         if (body is MessageBody.CallRecord && callClickHandler != null) ({ callClickHandler(body) }) else null
+    val avatarUrl = if (isAimTeamSender) {
+        peerFaceURL.ifBlank { message.senderFaceURL }
+    } else {
+        message.senderFaceURL
+    }
     AimMessageBubble(
         isMine = isMine,
         avatarName = senderLabel,
-        avatarUrl = message.senderFaceURL,
+        avatarUrl = avatarUrl,
         avatarUserId = message.sendID,
         senderName = if (isGroup && !isMine) senderLabel else null,
         showAvatar = true,
