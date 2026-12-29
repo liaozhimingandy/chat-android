@@ -150,40 +150,20 @@ class AimSdkManager @Inject constructor(
     private val coreVersionCache = java.util.concurrent.atomic.AtomicReference("")
 
     /**
-     * SDK Core 版本号，例如 `v26.12.1-beta`（关于页展示，便于排查线上问题）。
+     * SDK Core 版本号，例如 `v27.1.0-beta`（关于页展示，便于排查线上问题）。
      *
-     * 优先调用 SDK Core native 的 `GetSdkVersion`（反映真正跑在设备上的 .so 版本，与 AAR 编译期常量可能不同），
-     * 失败或返回结构不符合预期时回退到 [im.aim.sdk.AIMProtocol.SDK_VERSION]。
+     * 直接调用 SDK Core 公开的 [AIMClient.version]（读取当前链接的 libaim_sdk.so 版本），
+     * 不需要初始化/登录，也不依赖网络或旧的 im.invoke 协议。
      */
     suspend fun sdkCoreVersion(): String {
         coreVersionCache.get().takeIf { it.isNotBlank() }?.let { return it }
-        val detected = runCatching {
-            val client = ensureClient()
-            val res = withTimeout(2_000) { client.im.invoke("GetSdkVersion", "{}") }
-            extractVersion(res)
-        }.onFailure { android.util.Log.w("AimSdk", "GetSdkVersion failed: ${it.message}") }
-            .getOrNull().orEmpty().ifBlank { FALLBACK_SDK_CORE_VERSION }
+        val detected = withContext(Dispatchers.IO) {
+            runCatching { AIMClient.version() }.getOrNull().orEmpty().trim()
+                .ifBlank { FALLBACK_SDK_CORE_VERSION }
+        }
         coreVersionCache.compareAndSet("", detected)
         android.util.Log.i("AimSdk", "sdkCoreVersion=$detected")
         return detected
-    }
-
-    /** native 返回结构不固定（字符串 / {result}/{data}/{version}），做宽松提取。 */
-    private fun extractVersion(obj: JSONObject?): String {
-        if (obj == null) return ""
-        val keys = obj.keys()
-        while (keys.hasNext()) {
-            val key = keys.next()
-            val v = obj.opt(key)
-            if (v is String) {
-                val s = v.trim()
-                if (s.isNotEmpty() && s != "{}" && !s.startsWith("{") && !s.startsWith("[")) return s
-            } else if (v is JSONObject) {
-                val nested = extractVersion(v)
-                if (nested.isNotBlank()) return nested
-            }
-        }
-        return ""
     }
 
     private fun readBundledCaPem(): String? = runCatching {
@@ -547,7 +527,9 @@ class AimSdkManager @Inject constructor(
         /** Android 平台号，与 aim-protocol 的 constant.AndroidPlatformID 及服务端签发规则一致。 */
         const val ANDROID_PLATFORM_ID = 2
         /** AAR 内置的 SDK Core 版本常量：native 版本读不到时兜底展示。 */
-        val FALLBACK_SDK_CORE_VERSION: String get() = im.aim.sdk.AIMProtocol.SDK_VERSION
+        val FALLBACK_SDK_CORE_VERSION: String
+            get() = runCatching { AIMClient.version() }
+                .getOrElse { "v${im.aim.sdk.AIMProtocol.SDK_VERSION}" }
     }
 }
 

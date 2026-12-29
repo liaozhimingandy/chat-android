@@ -473,7 +473,8 @@ class MessageRepository @Inject constructor(
     fun typingUnavailable(): Nothing = throw AimError(AimError.CAPABILITY, CapabilityNotes.TYPING, "capability_unavailable")
     fun markUnreadUnavailable(): Nothing = throw AimError(AimError.CAPABILITY, CapabilityNotes.MARK_UNREAD, "capability_unavailable")
 
-    suspend fun sdkVersion(): String = AIMProtocol.SDK_VERSION.ifBlank { "unknown" }
+    suspend fun sdkVersion(): String = runCatching { im.aim.sdk.AIMClient.version() }
+        .getOrNull().orEmpty().ifBlank { "v${AIMProtocol.SDK_VERSION}" }
 
     private fun cacheUri(uri: Uri, fileName: String, folder: String): File {
         val safe = fileName.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._\\-\\u4e00-\\u9fff]"), "_").take(80)
