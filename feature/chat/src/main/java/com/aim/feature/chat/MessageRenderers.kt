@@ -202,9 +202,20 @@ fun ChatMessageRow(
             message.status == MessageStatus.FAILED -> ({ MessageSendFailedIndicator(onRetry) })
             else -> null
         },
-        // 失败的详细文案不再堆在气泡下方（微信也不显示）：左侧红色感叹号点一下即重发，
-        // 长按气泡还能在菜单里继续操作，气泡区域保持干净。
-        footerContent = null,
+        // 失败原因直接显示在气泡下方（红字小字），例如「你已将对方拉入黑名单，无法发送消息」；
+        // 左侧红色感叹号仍可点击重发。成功消息不显示任何附加文案。
+        footerContent = if (isMine && message.status == MessageStatus.FAILED && !sendError.isNullOrBlank()) {
+            {
+                Text(
+                    sendError.trim(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier
+                        .widthIn(max = 260.dp)
+                        .padding(start = 4.dp, end = 4.dp, top = 2.dp),
+                )
+            }
+        } else null,
         onLongClick = { onLongClick(message) },
         onClick = callRecordClick,
         onAvatarClick = if (onAvatarClick != null && message.sendID.isNotBlank()) ({ onAvatarClick(message.sendID) }) else null,

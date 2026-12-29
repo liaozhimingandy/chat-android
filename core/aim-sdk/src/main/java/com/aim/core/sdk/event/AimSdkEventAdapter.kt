@@ -973,13 +973,25 @@ object AimEventParser {
         1507 -> "登录态已失效，请重新登录"
         10003 -> "连接服务端超时，请检查网络与服务地址"
         1004 -> "目标用户或会话不存在，请确认对方账号已注册"
-        1405 -> "对方尚未添加你为好友，请先发送好友申请并通过后再发送消息"
-        1406 -> "消息被拒收（陌生人消息策略或黑名单）"
+        1302 -> "消息被拒收：你与对方存在黑名单关系"
+        1303 -> "对方仅接收好友消息，请先添加对方为好友"
+        1405 -> "陌生人消息请求待对方接受，暂时无法继续发送"
+        1406 -> "对方已拒绝你的消息请求，无法发送消息"
         1810 -> "群通话人数已达上限"
         4003 -> "尚未登录"
         4002 -> "SDK 尚未初始化"
         4005 -> "当前 SDK 未实现该接口"
-        else -> message
+        else -> when {
+            message.contains("BlockedByPeer", ignoreCase = true) || message.contains("blocked by peer", ignoreCase = true) ->
+                "消息被拒收：你与对方存在黑名单关系"
+            message.contains("NotPeersFriend", ignoreCase = true) ->
+                "对方仅接收好友消息，请先添加对方为好友"
+            message.contains("StrangerMsgRequestPending", ignoreCase = true) ->
+                "陌生人消息请求待对方接受，暂时无法继续发送"
+            message.contains("StrangerMsgRequestRejected", ignoreCase = true) ->
+                "对方已拒绝你的消息请求，无法发送消息"
+            else -> message
+        }
     }
 }
 

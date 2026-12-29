@@ -573,6 +573,10 @@ class ChatViewModel @Inject constructor(
         val retryable = current.retryableIDs.toMutableSet()
         val restored = mutableListOf<ChatMessage>()
         val errors = current.sendErrors.toMutableMap()
+        if (entries.any { it.status == MessageStatus.FAILED && describeSendFailure(-1, it.error, false) != null }) {
+            runCatching { contactsRepo.refresh() }
+        }
+        val blockedByMe = peer.isNotBlank() && contactsRepo.state.value.blacklist.any { it.userID == peer }
         for (entry in entries) {
             if (entry.status != MessageStatus.SENDING && entry.status != MessageStatus.FAILED) continue
             if (isAlreadyDelivered(entry, current.messages, uid)) {
@@ -580,9 +584,14 @@ class ChatViewModel @Inject constructor(
                 continue
             }
             val interrupted = entry.status == MessageStatus.SENDING
-            val message = if (interrupted) "上次发送未完成，请点击重发" else entry.error.ifBlank { "发送失败，请点击重发" }
+            val savedError = entry.error.trim()
+            val message = if (interrupted) {
+                "上次发送未完成，请点击重发"
+            } else {
+                describeSendFailure(-1, savedError, blockedByMe) ?: savedError.ifBlank { "发送失败，请点击重发" }
+            }
             val normalized = entry.copy(status = MessageStatus.FAILED, error = message)
-            if (interrupted) runCatching { settings.upsertOutboxEntry(uid, normalized) }
+            if (interrupted || normalized.error != entry.error) runCatching { settings.upsertOutboxEntry(uid, normalized) }
             val payload = outboxPayloadOf(normalized)
             if (payload != null) {
                 pendingPayloads[normalized.localID] = payload

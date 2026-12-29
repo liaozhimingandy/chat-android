@@ -486,8 +486,10 @@ class AimSdkManager @Inject constructor(
         1507 -> "登录态已失效，请重新登录"
         10003 -> "连接服务端超时，请检查网络与服务地址"
         1004 -> "目标用户或会话不存在，请确认对方账号已注册"
-        1405 -> "对方尚未添加你为好友，请先发送好友申请并通过后再发送消息"
-        1406 -> "消息被拒收（陌生人消息策略或黑名单）"
+        1302 -> "消息被拒收：你与对方存在黑名单关系"
+        1303 -> "对方仅接收好友消息，请先添加对方为好友"
+        1405 -> "陌生人消息请求待对方接受，暂时无法继续发送"
+        1406 -> "对方已拒绝你的消息请求，无法发送消息"
         1801 -> "通话不存在或已结束"
         1802 -> "通话状态已变化，请稍后重试"
         1803 -> "无权操作该通话"
@@ -504,6 +506,14 @@ class AimSdkManager @Inject constructor(
         else -> when {
             e.message.contains("revoke window exceeded", ignoreCase = true) ->
                 "已超过 2 分钟，无法撤回"
+            e.message.contains("BlockedByPeer", ignoreCase = true) || e.message.contains("blocked by peer", ignoreCase = true) ->
+                "消息被拒收：你与对方存在黑名单关系"
+            e.message.contains("NotPeersFriend", ignoreCase = true) ->
+                "对方仅接收好友消息，请先添加对方为好友"
+            e.message.contains("StrangerMsgRequestPending", ignoreCase = true) ->
+                "陌生人消息请求待对方接受，暂时无法继续发送"
+            e.message.contains("StrangerMsgRequestRejected", ignoreCase = true) ->
+                "对方已拒绝你的消息请求，无法发送消息"
             e.message.contains("only send success message can be revoked", ignoreCase = true) ->
                 "仅已发送成功的消息可以撤回"
             e.message.contains("only send by yourself message can be revoked", ignoreCase = true) ->

@@ -72,7 +72,11 @@ class ContactsViewModel @Inject constructor(
             val g = triple.first.second
             val t = triple.second
             val q = triple.third
-            val filteredFriends = if (q.isBlank()) c.friends else c.friends.filter {
+            // 拉黑后好友关系仍在服务端保留（移出黑名单即可恢复），但通讯录列表不应再展示黑名单用户；
+            // 被拉黑的人只出现在「黑名单」标签页中，便于移出黑名单。
+            val blockedIDs = c.blacklist.mapTo(HashSet()) { it.userID }
+            val visibleFriends = c.friends.filterNot { it.friendUserID in blockedIDs }
+            val filteredFriends = if (q.isBlank()) visibleFriends else visibleFriends.filter {
                 it.displayName.contains(q, true) || it.friendUserID.contains(q, true) || it.nickname.contains(q, true)
             }
             val filteredGroups = if (q.isBlank()) g.groups else g.groups.filter {
