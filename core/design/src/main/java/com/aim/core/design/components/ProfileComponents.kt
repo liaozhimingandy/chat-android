@@ -111,8 +111,9 @@ fun AimUserProfileAvatar(
     name: String,
     faceURL: String?,
     size: Dp = 86.dp,
+    userId: String? = null,
 ) {
-    AimAvatar(name = name, url = faceURL?.takeIf { it.isNotBlank() }, size = size)
+    AimAvatar(name = name, url = faceURL?.takeIf { it.isNotBlank() }, size = size, userId = userId)
 }
 
 /**

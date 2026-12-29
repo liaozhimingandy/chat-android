@@ -23,6 +23,8 @@ data class ContactProfile(
     val avatarName: String,
     /** 对方公开用户名（user_name）；空串表示对方未设置。 */
     val userName: String = "",
+    /** 内部 user_id，用于识别 AIM 团队等官方身份并展示固定头像。 */
+    val userID: String = "",
 ) {
     /** 头部副信息：用户名（公开）排最前，其后是身份或昵称回显。 */
     val subtitles: List<String>
@@ -80,6 +82,7 @@ data class ContactProfile(
                 avatarUrl = user?.faceURL?.ifBlank { friend?.faceURL.orEmpty() }.orEmpty(),
                 avatarName = displayName,
                 userName = user?.userName.orEmpty(),
+                userID = user?.userID.orEmpty().ifBlank { friend?.friendUserID.orEmpty() },
             )
         }
     }

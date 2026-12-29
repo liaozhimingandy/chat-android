@@ -96,7 +96,7 @@ fun ContactDetailScreen(
 
             AimProfileHeaderCard(
                 title = profile.displayName,
-                avatar = { AimUserProfileAvatar(profile.avatarName, profile.avatarUrl) },
+                avatar = { AimUserProfileAvatar(profile.avatarName, profile.avatarUrl, userId = profile.userID) },
                 subtitles = profile.subtitles,
                 tags = profile.tagsForHeader,
                 // 签名/简介里的链接统一交给 LinkRouter（默认 AIM 内置浏览器）

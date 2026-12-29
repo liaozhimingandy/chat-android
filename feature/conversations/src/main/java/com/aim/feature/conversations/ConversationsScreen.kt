@@ -674,18 +674,8 @@ private fun ConversationRow(
             badgeDotOnly = badgeDotOnly,
         ) {
             if (isAimTeam) {
-                // 官方账号头像：品牌蓝底 + 认证标识，不依赖对方上传头像。
-                Box(
-                    Modifier.size(50.dp).clip(CircleShape).background(AimColor.BrandPrimary),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Rounded.Verified,
-                        contentDescription = "AIM 官方账号",
-                        tint = Color.White,
-                        modifier = Modifier.size(26.dp),
-                    )
-                }
+                // AIM 团队头像固定使用 App 启动图标，不依赖对方上传头像。
+                AimAvatar(name = displayTitle, url = item.faceURL, size = 50.dp, userId = item.peerID)
             } else if (item.isSystem) {
                 Box(
                     Modifier.size(50.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
@@ -702,7 +692,7 @@ private fun ConversationRow(
                 // 群头像用成员前 4 人的头像拼图（微信式）；成员还没拉到就先显示「群聊」图标
                 AimGroupAvatarGrid(members = groupAvatars, size = 50.dp)
             } else {
-                AimAvatar(name = displayTitle, url = item.faceURL, size = 50.dp)
+                AimAvatar(name = displayTitle, url = item.faceURL, size = 50.dp, userId = item.peerID)
             }
         }
         Spacer(Modifier.width(12.dp))

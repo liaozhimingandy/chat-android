@@ -86,6 +86,7 @@ import coil.compose.AsyncImage
 import com.aim.core.design.theme.AimColor
 import com.aim.core.design.theme.AimShapes
 import com.aim.core.design.theme.AimSpacing
+import com.aim.core.model.AimTeamAccount
 import androidx.compose.foundation.ExperimentalFoundationApi
 
 private val avatarPalette = listOf(
@@ -146,33 +147,50 @@ fun AimAvatar(
     modifier: Modifier = Modifier,
     shape: androidx.compose.ui.graphics.Shape = CircleShape,
     badge: (@Composable BoxScope.() -> Unit)? = null,
+    /** 仅用于官方身份判定：AIM 团队固定展示与 App 启动图标一致的头像，不依赖昵称/上传头像。 */
+    userId: String? = null,
 ) {
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
-        val rawUrl = url?.trim().orEmpty()
-        val imageModel = if (rawUrl.isBlank()) "" else {
-            com.aim.core.common.MediaUrl.resolve(rawUrl, com.aim.core.common.AimRuntimeConfig.mediaBaseUrl)
-        }
-        val avatarText = initials(name)
-        Surface(
-            modifier = Modifier.fillMaxSize().clip(shape),
-            shape = shape,
-            color = avatarColor(name),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Text(
-                    text = avatarText,
-                    color = Color.White,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = (size.value * if (avatarText.length > 1) 0.30f else 0.38f).sp,
-                    maxLines = 1,
+        if (AimTeamAccount.isAimTeam(userId)) {
+            Surface(
+                modifier = Modifier.fillMaxSize().clip(shape),
+                shape = shape,
+                color = Color.Transparent,
+            ) {
+                Image(
+                    painter = painterResource(com.aim.core.design.R.drawable.ic_aim_app_icon),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
-                if (imageModel.isNotBlank()) {
-                    AsyncImage(
-                        model = imageModel,
-                        contentDescription = name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+            }
+        } else {
+            val rawUrl = url?.trim().orEmpty()
+            val imageModel = if (rawUrl.isBlank()) "" else {
+                com.aim.core.common.MediaUrl.resolve(rawUrl, com.aim.core.common.AimRuntimeConfig.mediaBaseUrl)
+            }
+            val avatarText = initials(name)
+            Surface(
+                modifier = Modifier.fillMaxSize().clip(shape),
+                shape = shape,
+                color = avatarColor(name),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = avatarText,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = (size.value * if (avatarText.length > 1) 0.30f else 0.38f).sp,
+                        maxLines = 1,
                     )
+                    if (imageModel.isNotBlank()) {
+                        AsyncImage(
+                            model = imageModel,
+                            contentDescription = name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }
@@ -887,6 +905,7 @@ fun AimMessageBubble(
     isMine: Boolean,
     avatarName: String,
     avatarUrl: String? = null,
+    avatarUserId: String? = null,
     senderName: String? = null,
     showAvatar: Boolean = true,
     footer: String = "",
@@ -913,7 +932,7 @@ fun AimMessageBubble(
     ) {
         if (!isMine && showAvatar) {
             Box(if (onAvatarClick != null) Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onAvatarClick) else Modifier) {
-                AimAvatar(avatarName, avatarUrl, size = 36.dp)
+                AimAvatar(avatarName, avatarUrl, size = 36.dp, userId = avatarUserId)
             }
         }
         if (!isMine && showAvatar) Spacer(Modifier.width(8.dp))
@@ -1014,7 +1033,7 @@ fun AimMessageBubble(
         if (isMine && showAvatar) Spacer(Modifier.width(8.dp))
         if (isMine && showAvatar) {
             Box(if (onAvatarClick != null) Modifier.clip(androidx.compose.foundation.shape.CircleShape).clickable(onClick = onAvatarClick) else Modifier) {
-                AimAvatar(avatarName, avatarUrl, size = 36.dp)
+                AimAvatar(avatarName, avatarUrl, size = 36.dp, userId = avatarUserId)
             }
         }
     }

@@ -65,11 +65,12 @@ private const val COLLAPSED_LINES = 2
 @Composable
 fun TextMessageContent(
     text: String,
+    collapseLongText: Boolean = true,
     onExpand: (String) -> Unit,
 ) {
     // -1 表示尚未测量；测量到的行数用于判断是否属于长消息
     var laidOutLines by remember(text) { mutableIntStateOf(-1) }
-    val collapsed = laidOutLines > LONG_TEXT_LINES
+    val collapsed = collapseLongText && laidOutLines > LONG_TEXT_LINES
     val context = LocalContext.current
     Column {
         AimLinkedText(
@@ -108,9 +109,10 @@ fun AtTextMessageContent(
     quotedText: String = "",
     onMentionClick: ((MentionElem) -> Unit)? = null,
     onExpand: (String) -> Unit,
+    collapseLongText: Boolean = true,
 ) {
     var laidOutLines by remember(text) { mutableIntStateOf(-1) }
-    val collapsed = laidOutLines > LONG_TEXT_LINES
+    val collapsed = collapseLongText && laidOutLines > LONG_TEXT_LINES
     val context = LocalContext.current
     val contentColor = LocalContentColor.current
     val mentionColor = if (contentColor.isLight()) AimColor.MentionHighlight else MaterialTheme.colorScheme.primary

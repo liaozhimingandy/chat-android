@@ -92,6 +92,7 @@ import com.aim.core.design.components.AimMessageBubble
 import com.aim.core.design.theme.AimColor
 import com.aim.core.design.theme.AimShapes
 import com.aim.core.model.ChatMessage
+import com.aim.core.model.AimTeamAccount
 import com.aim.core.model.MessageBody
 import com.aim.core.model.MessageContent
 import com.aim.core.model.MentionElem
@@ -154,6 +155,7 @@ fun ChatMessageRow(
         return
     }
     val isMine = message.sendID == me
+    val isAimTeamSender = AimTeamAccount.isAimTeam(message.sendID)
     val messageKey = message.clientMsgID.ifBlank { message.serverMsgID }
     // 微信式：气泡下方只留时间。发送中/失败的状态指示改到气泡左侧（见 leadingStatus），
     // 发送成功后不再有任何「已发送」文案。
@@ -181,6 +183,7 @@ fun ChatMessageRow(
         isMine = isMine,
         avatarName = senderLabel,
         avatarUrl = message.senderFaceURL,
+        avatarUserId = message.sendID,
         senderName = if (isGroup && !isMine) senderLabel else null,
         showAvatar = true,
         footer = footer,
@@ -206,6 +209,8 @@ fun ChatMessageRow(
             messageKey, body, isMine, mediaBaseUrl, onDownloadFile, onImageClick,
             uploadProgress = if (isMine && message.status == MessageStatus.SENDING) sendProgress else null,
             onExpandText = expand,
+            // AIM 团队通知直接完整内联展示，不折叠成「更多」再弹全文页。
+            allowLongTextCollapse = !isAimTeamSender,
             onMentionClick = onMentionClick,
             stickerState = stickerState,
             stickerViewModel = stickerViewModel,
@@ -223,6 +228,7 @@ private fun MessageBodyContent(
     onImageClick: ((MessageBody.Image) -> Unit)?,
     uploadProgress: Int? = null,
     onExpandText: ((String, Boolean) -> Unit)? = null,
+    allowLongTextCollapse: Boolean = true,
     onMentionClick: ((MentionElem) -> Unit)? = null,
     stickerState: ChatUiState? = null,
     stickerViewModel: ChatViewModel? = null,
@@ -230,7 +236,7 @@ private fun MessageBodyContent(
     val context = LocalContext.current
     val expand: (String, Boolean) -> Unit = { text, mine -> onExpandText?.invoke(text, mine) }
     when (body) {
-        is MessageBody.Text -> TextMessageContent(body.text) { expand(it, isMine) }
+        is MessageBody.Text -> TextMessageContent(body.text, collapseLongText = allowLongTextCollapse) { expand(it, isMine) }
         is MessageBody.AtText -> AtTextMessageContent(
             text = body.text.ifBlank { "[@消息]" },
             mentions = body.mentions,
@@ -238,6 +244,7 @@ private fun MessageBodyContent(
             quotedText = body.quotedText,
             onMentionClick = onMentionClick,
             onExpand = { expand(it, isMine) },
+            collapseLongText = allowLongTextCollapse,
         )
         is MessageBody.Image -> ImageMessage(messageKey, body, mediaBaseUrl, onImageClick, uploadProgress)
         is MessageBody.Video -> VideoMessage(body, mediaBaseUrl)
@@ -252,7 +259,7 @@ private fun MessageBodyContent(
                 }
             }
             Spacer(Modifier.height(6.dp))
-            TextMessageContent(body.text.ifBlank { "[引用消息]" }) { expand(it, isMine) }
+            TextMessageContent(body.text.ifBlank { "[引用消息]" }, collapseLongText = allowLongTextCollapse) { expand(it, isMine) }
         }
         is MessageBody.Merge -> Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
