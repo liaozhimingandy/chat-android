@@ -392,12 +392,10 @@ fun ChatScreen(
                     }.ifBlank { null },
                     onBack = onBack,
                     actions = {
-                        // 官方系统账号不参与通话/普通好友操作：隐藏所有会在系统账号上失败的入口。
+                        // 官方系统账号不参与通话/普通好友操作：不展示通话按钮与联系人管理入口，
+                        // 保留右上角更多菜单（聊天设置 + 官方账号资料），交互对齐微信团队。
                         if (AimTeamAccount.isAimTeam(s.peerID)) {
-                            // 通知会话里只保留一个「账号与安全」入口，直达真实页面。
-                            IconButton(onClick = { onOpenAccountSecurity() }) {
-                                Icon(Icons.Rounded.Info, contentDescription = "账号与安全")
-                            }
+                            // 仅保留更多菜单
                         } else if (s.isGroup) {
                             // 群解散后不能再发起群通话，入口直接不出现（与微信一致）
                             if (!s.groupDissolved) {
@@ -451,10 +449,20 @@ fun ChatScreen(
                                         showClearConfirm = true
                                     },
                                 )
-                                DropdownMenuItem(text = { Text(if (s.isGroup) "群资料与成员" else "联系人资料") }, leadingIcon = { Icon(Icons.Rounded.Info, null) }, onClick = {
-                                    showInfoMenu = false
-                                    onOpenInfo(s.conversationID, s.isGroup, s.peerID)
-                                })
+                                DropdownMenuItem(
+                                    text = { Text(if (AimTeamAccount.isAimTeam(s.peerID)) "官方账号资料" else if (s.isGroup) "群资料与成员" else "联系人资料") },
+                                    leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                                    onClick = {
+                                        showInfoMenu = false
+                                        onOpenInfo(s.conversationID, s.isGroup, s.peerID)
+                                    },
+                                )
+                                if (AimTeamAccount.isAimTeam(s.peerID)) {
+                                    DropdownMenuItem(text = { Text("账号与安全") }, leadingIcon = { Icon(Icons.Rounded.Info, null) }, onClick = {
+                                        showInfoMenu = false
+                                        onOpenAccountSecurity()
+                                    })
+                                }
                             }
                         }
                     },

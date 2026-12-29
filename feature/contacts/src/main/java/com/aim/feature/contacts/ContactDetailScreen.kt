@@ -51,6 +51,7 @@ import com.aim.core.design.components.AimTextField
 import com.aim.core.design.components.AimTopBar
 import com.aim.core.design.components.AimUserProfileAvatar
 import com.aim.core.design.theme.AimShapes
+import com.aim.core.model.AimTeamAccount
 import com.aim.core.navigation.LinkRouter
 
 /**
@@ -70,6 +71,8 @@ fun ContactDetailScreen(
 ) {
     val s by viewModel.state.collectAsState()
     val profile = remember(s.friend, s.user) { ContactProfile.of(s.friend, s.user) }
+    // 官方系统账号（如 AIM 团队）按官方账号呈现：不提供添加到通讯录、备注标签、黑名单、删除好友与通话入口。
+    val isOfficialAccount = AimTeamAccount.isAimTeam(profile.userID)
     val context = LocalContext.current
 
     var showRemark by remember { mutableStateOf(false) }
@@ -95,14 +98,16 @@ fun ContactDetailScreen(
             if (s.error != null) AimInfoBanner(s.error ?: "", tone = AimBannerTone.ERROR, actionLabel = "关闭", onAction = viewModel::clearMessage)
 
             AimProfileHeaderCard(
-                title = profile.displayName,
+                title = if (isOfficialAccount) s.user?.nickname?.takeIf { it.isNotBlank() } ?: AimTeamAccount.DISPLAY_NAME else profile.displayName,
                 avatar = { AimUserProfileAvatar(profile.avatarName, profile.avatarUrl, userId = profile.userID) },
-                subtitles = profile.subtitles,
-                tags = profile.tagsForHeader,
+                subtitles = if (isOfficialAccount) listOf(AimTeamAccount.DESCRIPTION) else profile.subtitles,
+                tags = if (isOfficialAccount) listOf("官方账号") else profile.tagsForHeader,
                 // 签名/简介里的链接统一交给 LinkRouter（默认 AIM 内置浏览器）
                 onOpenUrl = { url -> LinkRouter.open(context, url) },
                 actions = {
-                    if (profile.isFriend) {
+                    if (isOfficialAccount) {
+                        AimPrimaryButton("发消息", { onOpenChat(viewModel.conversationID()) }, modifier = Modifier.fillMaxWidth(), icon = Icons.Rounded.ChatBubble)
+                    } else if (profile.isFriend) {
                         AimPrimaryButton("发消息", { onOpenChat(viewModel.conversationID()) }, modifier = Modifier.fillMaxWidth(), icon = Icons.Rounded.ChatBubble)
                         Spacer(Modifier.height(10.dp))
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -115,7 +120,15 @@ fun ContactDetailScreen(
                 },
             )
 
-            if (profile.showsPrivateInfo) {
+            if (isOfficialAccount) {
+                OfficialAccountSections(
+                    muted = s.muted,
+                    pinned = s.pinned,
+                    onToggleMuted = viewModel::setMuted,
+                    onTogglePinned = viewModel::setPinned,
+                    onClearHistory = { showClearHistoryConfirm = true },
+                )
+            } else if (profile.showsPrivateInfo) {
                 FriendProfileSections(
                     profile = profile,
                     muted = s.muted,
@@ -195,6 +208,25 @@ fun ContactDetailScreen(
             dismissButton = { TextButton(onClick = { showAddFriend = false }) { Text("取消") } }, shape = AimShapes.lg,
         )
     }
+}
+
+/** 官方系统账号只保留聊天设置，不出现好友资料、特别关注、黑名单、删除好友等普通联系人操作。 */
+@Composable
+private fun OfficialAccountSections(
+    muted: Boolean,
+    pinned: Boolean,
+    onToggleMuted: (Boolean) -> Unit,
+    onTogglePinned: (Boolean) -> Unit,
+    onClearHistory: () -> Unit,
+) {
+    AimSettingsGroup(
+        title = "聊天设置",
+        items = listOf(
+            AimSettingItem(Icons.Rounded.NotificationsOff, "消息免打扰", trailing = { Switch(checked = muted, onCheckedChange = onToggleMuted) }),
+            AimSettingItem(Icons.Rounded.PushPin, "会话置顶", trailing = { Switch(checked = pinned, onCheckedChange = onTogglePinned) }),
+            AimSettingItem(Icons.Rounded.DeleteSweep, "清空本机聊天记录", onClick = onClearHistory),
+        ),
+    )
 }
 
 /** 好友专属的资料 / 聊天设置 / 好友管理三组卡片。 */
