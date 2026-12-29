@@ -184,6 +184,14 @@ class ConversationRepository @Inject constructor(
         scope.launch { refreshInternal(manual) }.join()
     }
 
+    /**
+     * 后台刷新：立即返回，不等待 SDK 读取与远程资料补全。
+     * 用于聊天页等已经先渲染本地快照、只需要异步校准列表的场景，避免阻塞首屏。
+     */
+    fun refreshAsync(manual: Boolean = false) {
+        scope.launch { refreshInternal(manual) }
+    }
+
     private suspend fun refreshInternal(manual: Boolean) = refreshMutex.withLock {
         val uid = localUserID()
         if (uid.isBlank()) {
@@ -572,7 +580,7 @@ class ConversationRepository @Inject constructor(
             manualUnreadIDs = manualUnreadIDs - conversationID
             runCatching { settings.setManualUnreadConversations(sdk.currentUserID(), manualUnreadIDs) }
         }
-        sdk.ensureClient().im.markConversationRead(conversationID)
+        withContext(Dispatchers.IO) { sdk.ensureClient().im.markConversationRead(conversationID) }
         // 已读时同步清掉列表上的 @ 提醒，避免服务端刷新前短暂残留；服务端/HasReadSeq 校验仍负责最终状态。
         _state.value = _state.value.copy(
             items = _state.value.items.map {
@@ -593,13 +601,15 @@ class ConversationRepository @Inject constructor(
 
     suspend fun setPinned(conversationID: String, pinned: Boolean) {
         if (sdk.currentUserID().isBlank()) return
-        sdk.ensureClient().im.setConversation(conversationID, isPinned = pinned)
+        withContext(Dispatchers.IO) { sdk.ensureClient().im.setConversation(conversationID, isPinned = pinned) }
         refresh()
     }
 
     suspend fun setMuted(conversationID: String, muted: Boolean) {
         if (sdk.currentUserID().isBlank()) return
-        sdk.ensureClient().im.setConversation(conversationID, recvMsgOpt = if (muted) 1 else 0)
+        withContext(Dispatchers.IO) {
+            sdk.ensureClient().im.setConversation(conversationID, recvMsgOpt = if (muted) 1 else 0)
+        }
         if (!muted) clearMuteTimer(conversationID) else setMuteTimer(conversationID, 0L)
         refresh()
     }
@@ -611,7 +621,7 @@ class ConversationRepository @Inject constructor(
     suspend fun muteConversationFor(conversationID: String, untilMillis: Long) {
         val uid = sdk.currentUserID()
         if (uid.isBlank()) return
-        sdk.ensureClient().im.setConversation(conversationID, recvMsgOpt = 1)
+        withContext(Dispatchers.IO) { sdk.ensureClient().im.setConversation(conversationID, recvMsgOpt = 1) }
         setMuteTimer(conversationID, untilMillis)
         refresh()
     }
@@ -619,7 +629,7 @@ class ConversationRepository @Inject constructor(
     suspend fun unmuteConversation(conversationID: String) {
         val uid = sdk.currentUserID()
         if (uid.isBlank()) return
-        sdk.ensureClient().im.setConversation(conversationID, recvMsgOpt = 0)
+        withContext(Dispatchers.IO) { sdk.ensureClient().im.setConversation(conversationID, recvMsgOpt = 0) }
         clearMuteTimer(conversationID)
         refresh()
     }
@@ -640,13 +650,13 @@ class ConversationRepository @Inject constructor(
 
     suspend fun saveDraft(conversationID: String, text: String) {
         if (sdk.currentUserID().isBlank()) return
-        sdk.ensureClient().im.setConversationDraft(conversationID, text)
+        withContext(Dispatchers.IO) { sdk.ensureClient().im.setConversationDraft(conversationID, text) }
         updateItem(conversationID) { it.copy(draft = text) }
     }
 
     suspend fun clearHistory(conversationID: String) {
         if (sdk.currentUserID().isBlank()) return
-        sdk.ensureClient().im.clearConversation(conversationID)
+        withContext(Dispatchers.IO) { sdk.ensureClient().im.clearConversation(conversationID) }
         refresh()
     }
 
@@ -657,7 +667,7 @@ class ConversationRepository @Inject constructor(
     suspend fun deleteChat(conversationID: String) {
         val uid = sdk.currentUserID()
         if (uid.isBlank()) return
-        runCatching { sdk.ensureClient().im.clearConversation(conversationID) }
+        withContext(Dispatchers.IO) { runCatching { sdk.ensureClient().im.clearConversation(conversationID) } }
         hiddenIDs = hiddenIDs + conversationID
         manualUnreadIDs = manualUnreadIDs - conversationID
         runCatching { settings.setHiddenConversations(uid, hiddenIDs) }

@@ -72,16 +72,16 @@ class MessageRepository @Inject constructor(
      * SDK 的 Login 是本地优先的（断网也能登录并打开本地库），所以离线也能看历史记录。
      * App 不另存聊天记录，也不直接打开数据库文件。
      */
-    suspend fun loadHistory(conversationID: String, startClientMsgID: String = "", count: Int = 30): MessagePage {
-        val raw = withContext(Dispatchers.IO) {
-            sdk.ensureClient().im.historyRaw(conversationID, startClientMsgID, count)
+    suspend fun loadHistory(conversationID: String, startClientMsgID: String = "", count: Int = 30): MessagePage =
+        withContext(Dispatchers.IO) {
+            val raw = sdk.ensureClient().im.historyRaw(conversationID, startClientMsgID, count)
+            val arr = raw.optJSONArray("messageList")
+            val rawLength = arr?.length() ?: 0
+            val raws = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toString() }
+            // JSON 解析/排序也放在 IO 线程，避免聊天页首屏解码时占用主线程掉帧。
+            val page = decodeRawPage(raws, end = raw.optBoolean("isEnd", rawLength < count))
+            page.copy(isEnd = page.isEnd || rawLength < count || page.messages.size < count)
         }
-        val arr = raw.optJSONArray("messageList")
-        val rawLength = arr?.length() ?: 0
-        val raws = if (arr == null) emptyList() else (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.toString() }
-        val page = decodeRawPage(raws, end = raw.optBoolean("isEnd", rawLength < count))
-        return page.copy(isEnd = page.isEnd || rawLength < count || page.messages.size < count)
-    }
 
     /** 把一批原始消息 JSON 解成本地可分页的消息页（在线与离线共用同一条解码路径）。 */
     private fun decodeRawPage(raws: List<String>, end: Boolean): MessagePage {

@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -375,87 +376,62 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    private suspend fun loadInfoAndHistory() {
+    private suspend fun loadInfoAndHistory() = withContext(Dispatchers.IO) {
         try {
             val uid = me
             if (uid.isBlank()) throw AimError(AimError.AUTH, "未登录")
             val isGroup = ConversationIds.isGroup(conversationID)
             var peer = if (isGroup) ConversationIds.groupIdOf(conversationID) else ConversationIds.peerOf(conversationID, uid)
-            var title = peer
-            var face = ""
-            var memberCount = 0
-            var warning: String? = null
-            var dissolved = false
-            var kicked = false
-            // 无网络时 SDK 可能还没登录成功：这里不直接抛错，先完全用本机会话/消息快照把聊天页撑起来。
             val online = NetworkStatus.online.value
-            val client = if (online) runCatching { sdk.ensureClient() }.getOrNull() else null
-            if (!isGroup && peer.isBlank() && client != null) {
-                // 旧格式会话 ID 解析不出对端时，用 SDK 会话记录里的 user_id 兜底
-                peer = runCatching {
-                    client.im.conversations().firstOrNull { it.conversationID == conversationID }?.userID?.trim().orEmpty()
-                }.getOrDefault("")
+
+            // 首屏只读本机数据：会话快照、群解散标记、本地历史。所有网络 RPC 都放到首屏渲染之后。
+            var localItem = conversationRepo.state.value.items.firstOrNull {
+                it.conversationID == conversationID ||
+                    (!isGroup && peer.isNotBlank() && it.peerID == peer)
             }
-            if (isGroup) {
-                runCatching { dissolvedRegistry.ensureLoaded(uid) }
-                // 无网络时跳过群资料 RPC，标题先用本地保留的群名/群聊，人数等联网后再补。
-                val g = if (online) client?.let { c -> runCatching { c.im.groupsInfo(listOf(peer)).firstOrNull() }.getOrNull() } else null
-                dissolved = dissolvedRegistry.isRetired(peer) || g?.status == GROUP_STATUS_DISMISSED
-                kicked = dissolvedRegistry.isKicked(peer)
-                g?.groupName?.takeIf { it.isNotBlank() }?.let { dissolvedRegistry.rememberGroup(peer, it) }
-                groupNameCache = g?.groupName.orEmpty().ifBlank { dissolvedRegistry.nameOf(peer) }
-                // 群解散后人数按 0 展示（与微信群解散态一致），不残留解散前的人数
-                memberCount = if (dissolved) 0 else g?.memberCount ?: 0
-                groupCountCache = memberCount
-                // 群标题统一为「备注/群名（人数）」：备注仅自己可见，群名空则「群聊」，人数运行时取值，绝不展示群 ID
-                title = com.aim.core.common.groupTitle(peer, groupNameCache, memberCount)
-                // 只有服务端明确返回「查不到群」才提示；网络异常不能误报成群不存在
-                if (online && !dissolved && client != null && g == null) warning = "群聊不存在或你已不在群中"
-            } else {
-                if (online) {
-                    var lookupError: Throwable? = null
-                    val u = client?.let { c ->
-                        runCatching { c.user.usersInfo(listOf(peer)).firstOrNull() }
-                            .onFailure { lookupError = it }
-                            .getOrNull()
-                    }
-                    // 网络异常时沿用会话列表里的昵称，不要把「连不上」说成「账号不存在」
-                    if (u == null && client != null && lookupError == null) {
-                        warning = "对方账号不存在或已注销，无法发送消息；请从通讯录选择有效的联系人"
-                    }
-                    title = u?.nickname?.ifBlank { peer }
-                        ?: if (peer == uid) "我" else peer
-                    face = u?.faceURL.orEmpty()
-                } else {
-                    // 离线直接使用本地已有快照，不发起用户资料 RPC。
-                    title = if (peer == uid) "我" else peer
-                    face = ""
+            if (localItem == null && online) {
+                // 冷启动从通知/深链直接进聊天页时列表可能还没加载：后台补拉，不阻塞首屏
+                conversationRepo.refreshAsync()
+            }
+            if (!isGroup && peer.isBlank() && online) {
+                // 旧格式会话 ID 解析不出对端时，用 SDK 会话记录里的 user_id 兜底（JNI 调用放到 IO）
+                peer = runCatching {
+                    sdk.ensureClient().im.conversations().firstOrNull { it.conversationID == conversationID }?.userID?.trim().orEmpty()
+                }.getOrDefault("")
+                if (localItem == null && peer.isNotBlank()) {
+                    localItem = conversationRepo.state.value.items.firstOrNull { it.peerID == peer }
                 }
             }
+            if (isGroup) runCatching { dissolvedRegistry.ensureLoaded(uid) }
+            var dissolved = isGroup && dissolvedRegistry.isRetired(peer)
+            var kicked = dissolved && dissolvedRegistry.isKicked(peer)
+            if (isGroup) groupNameCache = dissolvedRegistry.nameOf(peer)
+            var memberCount = 0
+            var title = if (isGroup) {
+                com.aim.core.common.groupTitle(peer, groupNameCache, memberCount)
+            } else if (peer == uid) "我" else peer
+            var face = ""
             val mediaBase = runCatching { settings.serverConfigOnce().apiUrl }.getOrNull().orEmpty()
+
             var initialUnread = 0
             var savedDraft = ""
             var muted = false
             var pinned = false
             var initialGroupAtType = 0
-            runCatching {
-                conversationRepo.refresh()
-                conversationRepo.state.value.items.firstOrNull {
-                    it.conversationID == conversationID ||
-                        (!isGroup && peer.isNotBlank() && it.peerID == peer)
-                }
-            }.getOrNull()?.let { item ->
+            localItem?.let { item ->
                 initialUnread = item.unreadCount
                 savedDraft = item.draft
                 muted = item.muted
                 pinned = item.isPinned
                 initialGroupAtType = item.groupAtType
-                // 离线拿不到对方资料时，用会话列表里的昵称补上标题
-                if (title == peer && item.title.isNotBlank()) {
-                    title = item.title
-                    if (face.isBlank()) face = item.faceURL
+                if (!isGroup && item.title.isNotBlank() && title == peer) title = item.title
+                if (face.isBlank()) face = item.faceURL
+                if (item.dissolved) {
+                    dissolved = true
+                    memberCount = 0
                 }
             }
+
             // 已解散的群仍要能看历史：拉取失败时按空列表降级，不要让页面整体报错
             val page = runCatching { messageRepo.loadHistory(conversationID, "", 30) }
                 .getOrElse { e ->
@@ -472,6 +448,7 @@ class ChatViewModel @Inject constructor(
                 }?.let { it.clientMsgID.ifBlank { it.serverMsgID } }.orEmpty()
             } else ""
             val adoptedDraft = _state.value.draft.ifBlank { savedDraft }
+            // 先让用户看到本地消息并恢复输入/操作；loading=false 后不再有整页遮罩。
             _state.update { it.copy(
                 isGroup = isGroup, peerID = peer, title = title, faceURL = face, memberCount = memberCount,
                 groupDissolved = dissolved,
@@ -480,15 +457,68 @@ class ChatViewModel @Inject constructor(
                 draft = adoptedDraft,
                 muted = muted, isPinned = pinned,
                 mediaBaseUrl = mediaBase.ifBlank { it.mediaBaseUrl },
-                notice = warning,
                 jumpToMessageKey = jumpKey,
             ) }
-            if (isGroup && !dissolved) loadMentionMembers()
-            // 打开会话即同步一次回应汇总（一次请求覆盖最近 100 条消息，不逐条轮询）
-            runCatching { syncReactionsNow() }
             if (lastSavedDraft == null) lastSavedDraft = savedDraft
             restoreOutbox(uid, peer)
-            runCatching { conversationRepo.markRead(conversationID) }
+
+            // 以下全部是非关键路径：远程资料、回应汇总、群成员、已读回执，异步补全不阻塞聊天。
+            runCatching { syncReactionsNow() }
+            if (isGroup && !dissolved) loadMentionMembers()
+            viewModelScope.launch { runCatching { conversationRepo.markRead(conversationID) } }
+
+            var warning: String? = null
+            if (online) {
+                if (isGroup) {
+                    val g = runCatching { sdk.ensureClient().im.groupsInfo(listOf(peer)).firstOrNull() }.getOrNull()
+                    dissolved = dissolvedRegistry.isRetired(peer) || g?.status == GROUP_STATUS_DISMISSED
+                    kicked = dissolvedRegistry.isKicked(peer)
+                    g?.groupName?.takeIf { it.isNotBlank() }?.let { dissolvedRegistry.rememberGroup(peer, it) }
+                    groupNameCache = g?.groupName.orEmpty().ifBlank { dissolvedRegistry.nameOf(peer) }
+                    // 群解散后人数按 0 展示（与微信群解散态一致），不残留解散前的人数
+                    memberCount = if (dissolved) 0 else g?.memberCount ?: 0
+                    groupCountCache = memberCount
+                    title = com.aim.core.common.groupTitle(peer, groupNameCache, memberCount)
+                    // 只有服务端明确返回「查不到群」才提示；网络异常不能误报成群不存在
+                    if (!dissolved && g == null) warning = "群聊不存在或你已不在群中"
+                } else {
+                    var lookupError: Throwable? = null
+                    val u = runCatching { sdk.ensureClient().user.usersInfo(listOf(peer)).firstOrNull() }
+                        .onFailure { lookupError = it }
+                        .getOrNull()
+                    // 网络异常时沿用会话列表里的昵称，不要把「连不上」说成「账号不存在」
+                    if (u == null && lookupError == null) {
+                        warning = "对方账号不存在或已注销，无法发送消息；请从通讯录选择有效的联系人"
+                    }
+                    if (u?.nickname?.isNotBlank() == true) title = u.nickname
+                    if (!u?.faceURL.isNullOrBlank()) face = u?.faceURL.orEmpty()
+                }
+                var refreshedMuted = _state.value.muted
+                var refreshedPinned = _state.value.isPinned
+                var saved = lastSavedDraft ?: savedDraft
+                runCatching { conversationRepo.refresh() }
+                conversationRepo.state.value.items.firstOrNull {
+                    it.conversationID == conversationID ||
+                        (!isGroup && peer.isNotBlank() && it.peerID == peer)
+                }?.let { item ->
+                    refreshedMuted = item.muted
+                    refreshedPinned = item.isPinned
+                    if (saved.isBlank()) saved = item.draft
+                    if (!isGroup && (title == peer || title.isBlank()) && item.title.isNotBlank()) {
+                        title = item.title
+                        if (face.isBlank()) face = item.faceURL
+                    }
+                    if (item.dissolved) memberCount = 0
+                }
+                _state.update {
+                    it.copy(
+                        title = title, faceURL = face, memberCount = memberCount,
+                        groupDissolved = dissolved, groupKicked = kicked,
+                        muted = refreshedMuted, isPinned = refreshedPinned,
+                        notice = warning,
+                    )
+                }
+            }
         } catch (e: CancellationException) {
             // 页面销毁/重组导致的取消不是业务错误，不写入 error，直接向上传播。
             throw e
@@ -950,7 +980,9 @@ class ChatViewModel @Inject constructor(
             }
             return
         }
-        val profiles = runCatching { sdk.ensureClient().user.usersInfo(summary.userIDs) }.getOrNull().orEmpty()
+        val profiles = withContext(Dispatchers.IO) {
+            runCatching { sdk.ensureClient().user.usersInfo(summary.userIDs) }.getOrNull().orEmpty()
+        }
         val byID = profiles.associateBy { it.userID }
         val users = summary.userIDs.map { uid ->
             val p = byID[uid]
@@ -1015,7 +1047,9 @@ class ChatViewModel @Inject constructor(
         if (gid.isBlank()) return
         viewModelScope.launch {
             val uid = me
-            val raw = runCatching { sdk.ensureClient().im.groupMembers(gid) }.getOrNull().orEmpty()
+            val raw = withContext(Dispatchers.IO) {
+                runCatching { sdk.ensureClient().im.groupMembers(gid) }.getOrNull().orEmpty()
+            }
             val members = raw.map {
                 GroupMember(
                     groupID = it.groupID,

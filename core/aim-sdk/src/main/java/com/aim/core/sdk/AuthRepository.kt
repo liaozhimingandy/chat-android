@@ -486,7 +486,7 @@ class AuthRepository @Inject constructor(
     /** 取 SDK 客户端：设备与设置都在「已登录」之后调用，Token 由 SDK 统一附带。 */
     private suspend fun sdkClient() = sdk.ensureClient()
 
-    suspend fun devices(): Result<List<AimDevice>> = runCatching {
+    suspend fun devices(): Result<List<AimDevice>> = withContext(Dispatchers.IO) { runCatching {
         _state.value as? SessionState.SignedIn ?: throw AimError(AimError.AUTH, "未登录")
         sdkClient().auth.devices().map { d ->
             AimDevice(
@@ -503,10 +503,10 @@ class AuthRepository @Inject constructor(
                 appVersion = d.appVersion,
             )
         }
-    }
+    } }
 
     /** 补偿查询其它设备的登录事件；sinceMs=0 用于首次建立游标。 */
-    suspend fun deviceLoginEvents(sinceMs: Long): Result<AimDeviceEventsPage> = runCatching {
+    suspend fun deviceLoginEvents(sinceMs: Long): Result<AimDeviceEventsPage> = withContext(Dispatchers.IO) { runCatching {
         _state.value as? SessionState.SignedIn ?: throw AimError(AimError.AUTH, "未登录")
         val page = sdkClient().auth.deviceEvents(sinceMs)
         AimDeviceEventsPage(
@@ -525,11 +525,11 @@ class AuthRepository @Inject constructor(
             },
             serverTime = page.serverTime,
         )
-    }
+    } }
 
     suspend fun revokeDevice(deviceId: String): Result<Unit> = runCatching {
         val current = _state.value as? SessionState.SignedIn ?: throw AimError(AimError.AUTH, "未登录")
-        sdkClient().auth.revokeDevice(deviceId)
+        withContext(Dispatchers.IO) { sdkClient().auth.revokeDevice(deviceId) }
         // 撤销的正是当前设备：本地会话立即失效，不再尝试刷新。
         if (deviceId == current.session.deviceId) {
             sessionEpoch.incrementAndGet()
