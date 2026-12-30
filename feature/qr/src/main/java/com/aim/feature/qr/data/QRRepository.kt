@@ -66,7 +66,7 @@ class QRRepository @Inject constructor(
         replaceExisting: Boolean = true,
     ): Result<QrInvite> = sdkCall {
         val uid = requireUser()
-        if (groupID.isBlank()) throw QRException("群 ID 为空", 4001)
+        if (groupID.isBlank()) throw QRException("群聊信息为空", 4001)
         val client = sdk.ensureClient()
         if (replaceExisting) {
             val cached = cache.getGroup(uid, groupID)

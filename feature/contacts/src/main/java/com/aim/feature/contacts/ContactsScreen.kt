@@ -366,10 +366,10 @@ fun ContactsScreen(
                     else LazyColumn(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 80.dp)) {
                         itemsIndexed(s.contacts.requests, key = { _, r -> "${r.fromUserID}_${r.createTime}" }) { _, r ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                AimAvatar(r.nickname.ifBlank { r.fromUserID }, r.faceURL, size = 46.dp)
+                                AimAvatar(r.nickname.ifBlank { "用户" }, r.faceURL, size = 46.dp)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(r.nickname.ifBlank { r.fromUserID }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(r.nickname.ifBlank { "用户" }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                     Text(r.reqMsg.ifBlank { "请求添加为好友" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     Text(AimFormat.time(r.createTime), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -423,7 +423,7 @@ fun ContactsScreen(
             title = { Text("创建群聊") },
             text = {
                 Column {
-                    AimTextField(groupFilter, { groupFilter = it }, label = "搜索好友", placeholder = "昵称、用户名或用户 ID")
+                    AimTextField(groupFilter, { groupFilter = it }, label = "搜索好友", placeholder = "昵称或用户名")
                     Spacer(Modifier.height(6.dp))
                     when {
                         s.contacts.friends.isEmpty() -> Text(
@@ -456,7 +456,6 @@ fun ContactsScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(friend.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text("用户 ID：${friend.friendUserID}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                             }

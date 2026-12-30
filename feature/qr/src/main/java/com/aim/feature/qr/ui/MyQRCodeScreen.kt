@@ -43,22 +43,17 @@ fun MyQRCodeScreen(
     var localMessage by remember { mutableStateOf<String?>(null) }
     val invite = s.invite
     val qrBitmap = rememberQrBitmap(invite?.inviteUrl)
-    val displayName = s.user?.displayName ?: "AIM 用户"
-    val userName = s.user?.userName.orEmpty()
-    val aimID = s.user?.userID.orEmpty()
-    // 名片优先展示公开用户名；未设置用户名时退回内部用户 ID（不影响二维码本身的可用性）
-    val cardSubtitle = when {
-        userName.isNotBlank() -> "@$userName"
-        aimID.isNotBlank() -> "用户 ID：$aimID"
-        else -> ""
-    }
-    // 整张名片（头像+昵称+用户名+二维码）既是页面展示内容，也是保存/分享的图片
+    val displayName = s.user?.visibleNickname?.takeIf { it.isNotBlank() } ?: "AIM 用户"
+    // 二维码名片不展示账号信息（用户名/用户 ID）；副标题留空，避免任何账户信息落到展示与分享图片上
+    val cardSubtitle = ""
+    // 整张名片（头像+昵称+二维码）既是页面展示内容，也是保存/分享的图片
     val card = rememberQrNameCard(
         qr = qrBitmap,
         title = displayName,
         subtitle = cardSubtitle,
         footer = "扫一扫上面的二维码图案，加我为朋友",
         avatarUrl = s.user?.faceURL,
+        // 页面与保存/分享图都不展示用户名、用户 ID 等账户信息
     )
 
     Column(Modifier.fillMaxSize()) {

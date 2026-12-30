@@ -379,7 +379,7 @@ fun GroupDetailScreen(
             title = { Text("邀请成员") },
             text = {
                 Column {
-                    AimTextField(inviteQuery, { inviteQuery = it }, label = "搜索好友", placeholder = "昵称、用户名或用户 ID")
+                    AimTextField(inviteQuery, { inviteQuery = it }, label = "搜索好友", placeholder = "昵称或用户名")
                     Spacer(Modifier.height(8.dp))
                     when {
                         s.friends.isEmpty() -> Text(
@@ -425,7 +425,7 @@ fun GroupDetailScreen(
         val isSelf = m.userID == s.myID
         AlertDialog(
             onDismissRequest = { selectedMember = null },
-            title = { Text(m.displayName.ifBlank { m.userID }) },
+            title = { Text(m.displayName) },
             text = {
                 Column {
                     Text("角色：${roleName(m.roleLevel)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -453,10 +453,10 @@ fun GroupDetailScreen(
         )
     }
     kickTarget?.let { m ->
-        AimConfirmDialog("移出群聊", "确定将「${m.displayName.ifBlank { m.userID }}」移出群聊？", "移出", danger = true, onConfirm = { viewModel.kick(m.userID); kickTarget = null }, onDismiss = { kickTarget = null })
+        AimConfirmDialog("移出群聊", "确定将「${m.displayName}」移出群聊？", "移出", danger = true, onConfirm = { viewModel.kick(m.userID); kickTarget = null }, onDismiss = { kickTarget = null })
     }
     transferTarget?.let { m ->
-        AimConfirmDialog("转让群主", "确定将群主转让给「${m.displayName.ifBlank { m.userID }}」？转让后你将成为普通成员。", "确认转让", danger = true, onConfirm = { viewModel.transferOwner(m.userID); transferTarget = null }, onDismiss = { transferTarget = null })
+        AimConfirmDialog("转让群主", "确定将群主转让给「${m.displayName}」？转让后你将成为普通成员。", "确认转让", danger = true, onConfirm = { viewModel.transferOwner(m.userID); transferTarget = null }, onDismiss = { transferTarget = null })
     }
     if (showQuitConfirm) {
         AimConfirmDialog("退出群聊", "确定退出该群聊？", "退出", danger = true, onConfirm = { showQuitConfirm = false; viewModel.quit() }, onDismiss = { showQuitConfirm = false })
@@ -599,7 +599,7 @@ private fun GroupMemberCell(member: GroupMember, isMe: Boolean, onClick: (() -> 
         AimAvatar(member.displayName, member.faceURL, size = 46.dp)
         Spacer(Modifier.height(6.dp))
         Text(
-            text = member.displayName.ifBlank { member.userID } + if (isMe) "（我）" else "",
+            text = member.displayName + if (isMe) "（我）" else "",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -653,7 +653,7 @@ private fun GroupMemberRow(member: GroupMember, isMe: Boolean, onClick: (() -> U
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                member.displayName.ifBlank { member.userID } + if (isMe) "（我）" else "",
+                member.displayName + if (isMe) "（我）" else "",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,

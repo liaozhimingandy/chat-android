@@ -18,14 +18,14 @@ data class ReactionSummary(
     fun mine(uid: String): Boolean = uid.isNotBlank() && userIDs.contains(uid)
 }
 
-/** 「谁回应了」列表的一行：用户资料来自服务端 usersInfo，缺失时由界面降级展示 uid。 */
+/** 「谁回应了」列表的一行：用户资料缺失时展示通用称呼，不暴露 userID。 */
 data class ReactorUser(
     val userID: String,
     val nickname: String,
     val faceURL: String,
     val emoji: String,
 ) {
-    val displayName: String get() = nickname.ifBlank { userID }
+    val displayName: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID } ?: "用户"
 }
 
 /**

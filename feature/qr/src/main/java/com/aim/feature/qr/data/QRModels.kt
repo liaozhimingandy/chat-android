@@ -99,7 +99,7 @@ data class InviteUser(
     val nickname: String = "",
     val faceURL: String = "",
 ) {
-    val displayName: String get() = nickname.ifBlank { userID }
+    val displayName: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID } ?: "AIM 用户"
 }
 
 data class InviteGroup(

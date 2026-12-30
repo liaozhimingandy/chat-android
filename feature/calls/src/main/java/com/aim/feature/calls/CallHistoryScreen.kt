@@ -88,7 +88,7 @@ fun CallHistoryScreen(
     }
 
     deleteTarget?.let { target ->
-        val name = if (target.groupCall) target.groupName.ifBlank { target.groupID } else target.peerName.ifBlank { target.peerID }
+        val name = if (target.groupCall) target.groupName.ifBlank { "群通话" } else target.peerName.ifBlank { "对方" }
         AimConfirmDialog(
             title = "删除通话记录",
             message = "仅删除本机保存的「$name」这条通话记录，不影响其他设备或服务端数据。",
@@ -132,13 +132,13 @@ private fun HistoryRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (e.groupCall) {
-            com.aim.core.design.components.AimGroupAvatar(listOf(e.groupName.ifBlank { "群" }), size = 44.dp)
+            com.aim.core.design.components.AimGroupAvatar(listOf(e.groupName.ifBlank { "群聊" }), size = 44.dp)
         } else {
-            AimAvatar(e.peerName.ifBlank { e.peerID }, null, size = 44.dp)
+            AimAvatar(e.peerName.ifBlank { "用户" }, null, size = 44.dp)
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            val title = if (e.groupCall) e.groupName.ifBlank { e.groupID } else e.peerName.ifBlank { e.peerID }
+            val title = if (e.groupCall) e.groupName.ifBlank { "群聊" } else e.peerName.ifBlank { "用户" }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (e.groupCall) Icon(Icons.Rounded.Groups, null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 else Icon(if (e.outgoing) Icons.Rounded.CallMade else Icons.Rounded.CallReceived, null, modifier = Modifier.size(15.dp), tint = if (e.status == "missed") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)

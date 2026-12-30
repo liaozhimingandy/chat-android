@@ -69,7 +69,7 @@ fun AddFriendScreen(
                         input = it
                         viewModel.clearLookupError()
                     },
-                    label = "对方用户名或用户 ID",
+                    label = "对方用户名",
                     placeholder = "例如 zhangsan（用户名）",
                 )
                 Spacer(Modifier.height(12.dp))

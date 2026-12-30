@@ -247,13 +247,22 @@ class ConversationsViewModel @Inject constructor(
 
     fun setQuery(q: String) { query.value = q }
     fun clearMessage() { message.value = null }
-    fun refresh() {
-        viewModelScope.launch { repo.refresh() }
-        refreshDevices()
-    }
+    fun refresh() = refreshWithRecovery(manual = false)
     /** 用户下拉/点击触发的主动刷新：空列表时也走刷新指示器，不切换成整页 loading */
-    fun manualRefresh() {
-        viewModelScope.launch { repo.refresh(manual = true) }
+    fun manualRefresh() = refreshWithRecovery(manual = true)
+
+    /**
+     * 「登录态失效」横幅重试 / 下拉刷新：如果 SDK 已因 Token 过期自行登出关闭本地库，
+     * 仅重新拉会话列表只会继续报 SQL closed；必须先重建 SDK 会话再刷新。
+     */
+    private fun refreshWithRecovery(manual: Boolean) {
+        viewModelScope.launch {
+            val conn = sdk.connectionState.value
+            if (conn == SdkConnectionState.TOKEN_EXPIRED || conn == SdkConnectionState.CLOSED) {
+                runCatching { auth.retryConnection() }
+            }
+            repo.refresh(manual = manual)
+        }
         refreshDevices()
     }
     fun refreshFriends() { viewModelScope.launch { contactsRepo.refresh() } }

@@ -24,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
 import com.aim.core.design.components.AimBannerTone
 import com.aim.core.design.components.AimPrimaryButton
 import com.aim.core.design.components.AimSettingItem
@@ -55,15 +56,33 @@ fun PermissionSettingsScreen(onBack: () -> Unit) {
             AimSettingsGroup(
                 title = "应用权限",
                 items = items.map { item ->
+                    val isNotification = item.permission == notificationPermission()
                     val granted = remember(resumedTick, localTick, item.permission) {
-                        isPermissionGranted(context, item.permission)
+                        if (isNotification) {
+                            val runtime = notificationPermission()?.let { isPermissionGranted(context, it) } ?: true
+                            runtime && NotificationManagerCompat.from(context).areNotificationsEnabled()
+                        } else {
+                            isPermissionGranted(context, item.permission)
+                        }
                     }
                     AimSettingItem(
                         icon = item.icon,
                         title = item.title,
                         value = if (granted) "已允许" else "未允许",
                         valueColor = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        onClick = { permissionLauncher.launch(item.permission) },
+                        onClick = {
+                            if (isNotification) {
+                                val permission = notificationPermission()
+                                if (permission != null && !isPermissionGranted(context, permission) && canRequestNotificationPermission(context)) {
+                                    markNotificationPermissionRequested(context)
+                                    permissionLauncher.launch(permission)
+                                } else {
+                                    openAppNotificationSettings(context)
+                                }
+                            } else {
+                                permissionLauncher.launch(item.permission)
+                            }
+                        },
                     )
                 },
                 modifier = Modifier.padding(bottom = 18.dp),

@@ -65,10 +65,15 @@ class PrivacyViewModel @Inject constructor(
     fun addBlack(userID: String) {
         val target = userID.trim()
         if (target.isBlank()) {
-            error.value = "请输入要屏蔽的用户 ID"
+            error.value = "请输入要屏蔽的用户名或用户 ID"
             return
         }
-        runOp("已加入黑名单") { contacts.addBlack(target) }
+        runOp("已加入黑名单") {
+            contacts.lookupUser(target).fold(
+                onSuccess = { user -> contacts.addBlack(user.userID) },
+                onFailure = { Result.failure(it) },
+            )
+        }
     }
 
     fun removeBlack(userID: String) {

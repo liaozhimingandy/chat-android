@@ -65,7 +65,7 @@ data class ContactProfile(
         fun of(friend: Friend?, user: AimUser?): ContactProfile {
             // 非好友时 friend 为 null，昵称必须回退到公开资料里的昵称（之前写成链式 ifBlank，friend 为空就永远拿不到）
             val nickname = friend?.nickname?.takeIf { it.isNotBlank() }
-                ?: user?.nickname.orEmpty().ifBlank { user?.userID.orEmpty() }
+                ?: user?.visibleNickname.orEmpty()
             val remark = friend?.remark.orEmpty()
             val displayName = when {
                 remark.isNotBlank() -> remark

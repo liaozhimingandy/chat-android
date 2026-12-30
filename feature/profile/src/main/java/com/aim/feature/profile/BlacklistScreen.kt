@@ -70,7 +70,6 @@ fun BlacklistScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(user.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text("用户 ID：${user.userID}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             TextButton(enabled = !s.busy, onClick = { viewModel.removeBlack(user.userID) }) { Text("移出") }
                         }
@@ -95,7 +94,7 @@ fun BlacklistScreen(
             title = { Text("添加黑名单") },
             text = {
                 Column {
-                    AimTextField(inputUserID, { inputUserID = it }, label = "用户 ID", placeholder = "输入要屏蔽的用户 ID")
+                    AimTextField(inputUserID, { inputUserID = it }, label = "用户名或用户 ID", placeholder = "输入要屏蔽的用户名或用户 ID")
                     Spacer(Modifier.height(6.dp))
                     Text("加入后对方将无法向你发送消息。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

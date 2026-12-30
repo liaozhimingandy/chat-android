@@ -10,10 +10,14 @@ data class AimUser(
     /** 公开用户名（user_name）：可空、全局唯一、大小写不敏感。空串表示未设置。 */
     val userName: String = "",
 ) {
-    val displayName: String get() = nickname.ifBlank { userID }
+    /** 可对外展示的昵称；空昵称或历史数据里的「昵称为用户 ID」统一视为未设置。 */
+    val visibleNickname: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID }.orEmpty()
 
-    /** 有用户名时展示「用户名」，否则展示用户 ID —— 用户名不等于昵称，也不替代用户 ID。 */
-    val identityLabel: String get() = if (userName.isNotBlank()) userName else userID
+    /** 对外展示昵称；缺失时落到通用称呼，绝不暴露用户 ID。 */
+    val displayName: String get() = visibleNickname.ifBlank { "用户" }
+
+    /** 公开用户名（user_name）；未设置时为空，界面不展示账号信息，也不再回退用户 ID。 */
+    val identityLabel: String get() = userName.trim()
 }
 
 object MentionTypes {
@@ -39,7 +43,7 @@ data class MentionElem(
 ) {
     val isAll: Boolean get() = type == MentionTypes.ALL
     val end: Int get() = start + length
-    val label: String get() = "@" + displayName.ifBlank { if (isAll) MentionTypes.ALL_NAME else userID }
+    val label: String get() = "@" + displayName.ifBlank { if (isAll) MentionTypes.ALL_NAME else "群成员" }
 }
 
 data class AppSession(
@@ -52,7 +56,13 @@ data class AppSession(
     val refreshToken: String = "",
     /** 登录时使用的稳定设备 ID（服务端 devices.device_id），刷新与设备管理都依赖它。 */
     val deviceId: String = "",
-)
+) {
+    /** 可对外展示的昵称；空昵称或历史数据里的「昵称为用户 ID」统一视为未设置。 */
+    val visibleNickname: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID }.orEmpty()
+
+    /** 历史会话/账号列表展示名：不展示内部 userID。 */
+    val displayName: String get() = visibleNickname.ifBlank { "帐号" }
+}
 
 /** AIM Server 签发的一对 Token（Logto 换取的 AIM 凭证，或者扫码授权后目标设备领取的凭证）。 */
 data class AimTokens(
@@ -228,7 +238,10 @@ data class Friend(
     val ex: String = "",
     val createTime: Long = 0,
 ) {
-    val displayName: String get() = remark.ifBlank { nickname.ifBlank { friendUserID } }
+    val displayName: String
+        get() = remark.trim().takeIf { it.isNotBlank() }
+            ?: nickname.trim().takeIf { it.isNotBlank() && it != friendUserID }
+            ?: "好友"
     val tags: List<String>
         get() = runCatching {
             val obj = JSONObject(ex)
@@ -276,7 +289,7 @@ data class GroupMember(
     val joinTime: Long = 0,
     val muteEndTime: Long = 0,
 ) {
-    val displayName: String get() = nickname.ifBlank { userID }
+    val displayName: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID } ?: "群成员"
     val isOwner: Boolean get() = roleLevel == 100
     val isAdmin: Boolean get() = roleLevel == 60
     val roleLabel: String get() = when (roleLevel) { 100 -> "群主"; 60 -> "管理员"; else -> "成员" }

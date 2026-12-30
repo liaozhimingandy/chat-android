@@ -386,7 +386,7 @@ object MessageContent {
             revokerID.isNotBlank() && revokerID == me -> "你"
             !isGroup -> "对方"
             revokerNickname.isNotBlank() -> revokerNickname
-            message.sendID == revokerID && message.senderNickname.isNotBlank() -> message.senderNickname
+            message.sendID == revokerID && message.senderNickname.isNotBlank() && message.senderNickname != message.sendID -> message.senderNickname
             else -> "群成员"
         }
         return "${actor}撤回了一条消息"
@@ -402,7 +402,7 @@ object MessageContent {
         is MessageBody.Location -> "[位置] $title".trim()
         is MessageBody.Quote -> text.replace("\n", " ").ifBlank { "[引用消息]" }
         is MessageBody.Merge -> "[聊天记录] $title"
-        is MessageBody.Card -> "[名片] ${nickname.ifBlank { userID }}"
+        is MessageBody.Card -> "[名片] ${nickname.trim().takeIf { it.isNotBlank() && it != userID } ?: "用户"}"
         is MessageBody.Sticker -> "[表情]"
         is MessageBody.CallRecord -> if (video) "视频通话" else "语音通话"
         is MessageBody.Notice -> label
@@ -422,7 +422,8 @@ object MessageContent {
                 if (start < 0 || length <= 0 || start + length > text.length) return@mapNotNull null
                 val userID = m.optString("userID")
                 val rawName = m.optString("displayName")
-                val displayName = rawName.ifBlank { if (type == MentionTypes.ALL) MentionTypes.ALL_NAME else userID }
+                val displayName = rawName.trim().takeIf { it.isNotBlank() && it != userID }
+                    ?: if (type == MentionTypes.ALL) MentionTypes.ALL_NAME else "群成员"
                 MentionElem(
                     type = type,
                     userID = if (type == MentionTypes.ALL) "" else userID,
@@ -453,7 +454,7 @@ object MessageContent {
             val uid = users.optString(i)
             if (uid.isBlank()) continue
             val isAll = uid == MentionTypes.ALL_TAG
-            val name = if (isAll) MentionTypes.ALL_NAME else names[uid].orEmpty().ifBlank { uid }
+            val name = if (isAll) MentionTypes.ALL_NAME else names[uid].orEmpty().ifBlank { "群成员" }
             val label = "@$name"
             val start = text.indexOf(label, cursor)
             if (start < 0) continue

@@ -102,6 +102,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -157,7 +159,9 @@ import com.aim.core.model.MessageContent
 import com.aim.core.model.MessageRevokePolicy
 import com.aim.core.model.ReactionProtocol
 import com.aim.core.model.MessageStatus
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -193,8 +197,11 @@ fun ChatScreen(
     // 先铺群内昵称，再用好友备注覆盖；两者都没有时回落到服务端消息体里的用户昵称。
     val senderNames = remember(s.friends, s.mentionMembers) {
         val map = HashMap<String, String>()
-        s.mentionMembers.forEach { m -> if (m.nickname.isNotBlank()) map[m.userID] = m.nickname }
-        s.friends.forEach { f -> if (f.remark.isNotBlank()) map[f.friendUserID] = f.remark }
+        s.mentionMembers.forEach { m ->
+            val visible = m.displayName
+            if (visible.isNotBlank() && visible != "群成员") map[m.userID] = visible
+        }
+        s.friends.forEach { f -> if (f.remark.isNotBlank() && f.remark != f.friendUserID) map[f.friendUserID] = f.remark }
         map
     }
     // 好友备注是本地资料，进会话就拉一次，保证群聊昵称优先级正确
@@ -221,6 +228,18 @@ fun ChatScreen(
     var cardFilter by remember { mutableStateOf("") }
     var lastMsgCount by remember(s.conversationID) { mutableIntStateOf(0) }
     var initialScrolled by remember(s.conversationID) { mutableStateOf(false) }
+    var followLatest by remember(s.conversationID) { mutableStateOf(true) }
+    // 程序触发的自动滚底也会让 isScrollInProgress 变化；不能把它误判成用户上翻而停止跟随最新消息。
+    // 用计数而不是布尔值：多个自动滚动任务（如键盘动画期间多次视口变化）重叠/取消时不会把标记错误清零。
+    var autoScrollDepth by remember(s.conversationID) { mutableIntStateOf(0) }
+    suspend fun runAutoScroll(block: suspend () -> Unit) {
+        autoScrollDepth++
+        try {
+            block()
+        } finally {
+            autoScrollDepth--
+        }
+    }
     var loadAnchorKey by remember(s.conversationID) { mutableStateOf<String?>(null) }
     var loadAnchorOffset by remember(s.conversationID) { mutableIntStateOf(0) }
 
@@ -280,31 +299,12 @@ fun ChatScreen(
             if (idx >= 0) {
                 initialScrolled = true
                 lastMsgCount = s.messages.size
-                listState.scrollToItem(idx)
+                followLatest = false
+                runAutoScroll { listState.scrollToItem(idx) }
                 viewModel.showNotice("已定位到 @ 你的消息")
                 viewModel.consumeJumpToMessage()
             }
         }
-    }
-    LaunchedEffect(s.loading, rows.size) {
-        if (!s.loading && !initialScrolled && rows.isNotEmpty()) {
-            listState.scrollToItem(rows.lastIndex)
-            initialScrolled = true
-            lastMsgCount = s.messages.size
-        }
-    }
-    LaunchedEffect(s.messages.size) {
-        if (s.messages.size > lastMsgCount && initialScrolled && rows.isNotEmpty()) {
-            val last = s.messages.lastOrNull()
-            val nearBottom = runCatching { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.getOrDefault(0) >= (rows.lastIndex - 4)
-            if (last != null && (nearBottom || last.sendID == resolvedMe)) {
-                listState.animateScrollToItem(rows.lastIndex)
-                newMessageCount = 0
-            } else if (last != null && last.sendID != resolvedMe) {
-                newMessageCount += (s.messages.size - lastMsgCount)
-            }
-        }
-        lastMsgCount = s.messages.size
     }
     // 已经回到底部时清零「N 条新消息」
     val atBottom by remember {
@@ -313,6 +313,43 @@ fun ChatScreen(
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             rows.isEmpty() || lastVisible >= info.totalItemsCount - 2
         }
+    }
+    LaunchedEffect(s.loading, rows.size) {
+        if (!s.loading && !initialScrolled && rows.isNotEmpty()) {
+            followLatest = true
+            runAutoScroll { listState.scrollToItem(rows.lastIndex) }
+            initialScrolled = true
+            lastMsgCount = s.messages.size
+        }
+    }
+    LaunchedEffect(s.messages.size) {
+        if (s.messages.size > lastMsgCount && initialScrolled && rows.isNotEmpty()) {
+            val last = s.messages.lastOrNull()
+            val nearBottom = runCatching { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0 }.getOrDefault(0) >= (rows.lastIndex - 4)
+            if (last != null && (nearBottom || last.sendID == resolvedMe || followLatest)) {
+                // 初次进入/通知打开后同步补拉可能连续插入多条消息：期间保持“跟随最新”，
+                // 避免自动滚动产生的 isScrollInProgress 被误判为用户上翻，从而停在历史位置并冒出「N 条新消息」。
+                followLatest = true
+                runAutoScroll {
+                    listState.animateScrollToItem(rows.lastIndex)
+                    // 动画期间可能又有消息插入，最终对齐到最新一条并等一帧再恢复状态观察。
+                    if (rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex)
+                    withFrameNanos { }
+                }
+                newMessageCount = 0
+            } else if (last != null && last.sendID != resolvedMe) {
+                newMessageCount += (s.messages.size - lastMsgCount)
+            }
+        }
+        lastMsgCount = s.messages.size
+    }
+    // 只在用户滚动结束时更新「是否停留在底部」；键盘/表情面板导致视口变化或程序自动滚底时保持原状态。
+    LaunchedEffect(s.conversationID, listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (!scrolling && autoScrollDepth == 0) followLatest = atBottom
+            }
     }
     LaunchedEffect(atBottom) { if (atBottom) newMessageCount = 0 }
     // 微信式「回到最新消息」：上翻历史消息、离底部还差 3 条以上时出现
@@ -369,10 +406,10 @@ fun ChatScreen(
                 AimTopBar(
                     // 官方系统账号：标题与副标题固定使用官方身份，不跟随本地备注/昵称。
                     title = if (AimTeamAccount.isAimTeam(s.peerID)) AimTeamAccount.DISPLAY_NAME
-                    else s.title.ifBlank { if (s.isGroup) "群聊" else "聊天" }.let { t ->
+                    else s.title.takeIf { it.isNotBlank() && it != s.peerID && it != s.conversationID }?.let { t ->
                         // 群人数尾巴单独排版：群名过长被截断时，「(N)」仍完整显示（对齐微信）
                         if (s.isGroup && s.memberCount > 0) t.removeSuffix("(${s.memberCount})").removeSuffix("（${s.memberCount}）") else t
-                    },
+                    } ?: if (s.isGroup) "群聊" else "聊天",
                     titleSuffix = if (s.isGroup && s.memberCount > 0) {
                         if (s.title.contains("（${s.memberCount}）")) "（${s.memberCount}）" else "(${s.memberCount})"
                     } else null,
@@ -496,9 +533,11 @@ fun ChatScreen(
             } else {
                 null
             }
-        // 消息列表视口高度：键盘弹出 / 表情面板展开都会把这块压小，
-        // 此时若停在底部附近就重新贴到底部，保证最新消息始终露在输入框上方（微信行为）。
+        // 消息列表视口高度：键盘弹出 / 表情面板展开都会把这块压小。
+        // 只要用户原本停留在底部，就在视口缩小时重新滚到最后一条，保证最新消息始终露在输入框上方。
+        // 不能再用缩小后的 lastVisible 判断：键盘一次会吞掉多条消息，旧条件会漏判导致最新消息被挡住。
         var viewportHeight by remember(s.conversationID) { mutableIntStateOf(0) }
+        var bottomScrollJob by remember(s.conversationID) { mutableStateOf<Job?>(null) }
         Box(
             Modifier
                 .weight(1f)
@@ -507,11 +546,14 @@ fun ChatScreen(
                 .onSizeChanged { size ->
                     val previous = viewportHeight
                     viewportHeight = size.height
-                    if (previous > 0 && size.height < previous && rows.isNotEmpty()) {
-                        val lastVisible = runCatching { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
-                            .getOrNull() ?: rows.lastIndex
-                        if (lastVisible >= rows.lastIndex - 2) {
-                            scope.launch { listState.scrollToItem(rows.lastIndex) }
+                    if (previous > 0 && size.height < previous && rows.isNotEmpty() && followLatest) {
+                        bottomScrollJob?.cancel()
+                        bottomScrollJob = scope.launch {
+                            runAutoScroll {
+                                // 等 LazyColumn 按新的视口完成一次布局后再滚动，避免滚到旧位置被再次裁掉。
+                                withFrameNanos { }
+                                if (rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex)
+                            }
                         }
                     }
                 }
@@ -716,7 +758,14 @@ fun ChatScreen(
                         .padding(end = 14.dp, bottom = 14.dp)
                         .clickable {
                             newMessageCount = 0
-                            if (rows.isNotEmpty()) scope.launch { listState.animateScrollToItem(rows.lastIndex) }
+                            followLatest = true
+                            if (rows.isNotEmpty()) scope.launch {
+                                runAutoScroll {
+                                    listState.animateScrollToItem(rows.lastIndex)
+                                    if (rows.isNotEmpty()) listState.scrollToItem(rows.lastIndex)
+                                    withFrameNanos { }
+                                }
+                            }
                         },
                 ) {
                     Row(
@@ -748,7 +797,10 @@ fun ChatScreen(
                     Icon(Icons.Rounded.FormatQuote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("引用 ${quoted.senderNickname.ifBlank { quoted.sendID }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        val quotedSender = quoted.senderNickname.trim()
+                            .takeIf { it.isNotBlank() && it != quoted.sendID }
+                            ?: if (quoted.sendID == resolvedMe) "我" else if (s.isGroup) "群成员" else "对方"
+                        Text("引用 $quotedSender", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         Text(quoted.preview, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = viewModel::clearReply) { Icon(Icons.Rounded.Close, contentDescription = "取消引用") }
@@ -1040,8 +1092,8 @@ fun ChatScreen(
             title = { Text("消息详情") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DetailLine("发送方", if (msg.sendID == resolvedMe) "我" else msg.senderNickname.ifBlank { if (msg.isGroup) "群成员" else "对方" })
-                    DetailLine("接收方", if (msg.isGroup) s.title.ifBlank { "群聊" } else if (msg.recvID == resolvedMe) "我" else s.title.ifBlank { "对方" })
+                    DetailLine("发送方", if (msg.sendID == resolvedMe) "我" else msg.senderNickname.trim().takeIf { it.isNotBlank() && it != msg.sendID } ?: if (msg.isGroup) "群成员" else "对方")
+                    DetailLine("接收方", if (msg.isGroup) s.title.takeIf { it.isNotBlank() && it != s.peerID && it != s.conversationID } ?: "群聊" else if (msg.recvID == resolvedMe) "我" else s.title.takeIf { it.isNotBlank() && it != s.peerID && it != s.conversationID } ?: "对方")
                     DetailLine("状态", if (msg.sendID != resolvedMe) "已接收" else when (msg.status) { MessageStatus.SENDING -> "发送中"; MessageStatus.FAILED -> "发送失败"; else -> "已发送" })
                     DetailLine("时间", AimFormat.fullTime(msg.sendTime))
                     DetailLine("内容", msg.preview)
@@ -1184,7 +1236,10 @@ fun ChatScreen(
             onLocate = {
                 previewImage = null
                 val idx = rows.indexOfFirst { it is ChatRow.MessageRow && it.message.let { m -> m.clientMsgID == msg.clientMsgID } }
-                if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                if (idx >= 0) {
+                    followLatest = false
+                    scope.launch { listState.animateScrollToItem(idx) }
+                }
             },
         )
     }
@@ -1207,7 +1262,10 @@ fun ChatScreen(
             onPick = { msg ->
                 viewModel.closeSearch()
                 val idx = rows.indexOfFirst { it is ChatRow.MessageRow && it.message.let { m -> m.clientMsgID == msg.clientMsgID } }
-                if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                if (idx >= 0) {
+                    followLatest = false
+                    scope.launch { listState.animateScrollToItem(idx) }
+                }
             },
         )
     }
@@ -1615,7 +1673,7 @@ private fun decodedText(msg: ChatMessage): String = when (val b = MessageContent
     is MessageBody.Quote -> b.text
     is MessageBody.Notice -> b.label
     is MessageBody.Location -> "${b.description} ${b.latitude}, ${b.longitude}"
-    is MessageBody.Card -> "${b.nickname} (${b.userID})"
+    is MessageBody.Card -> b.nickname.trim().takeIf { it.isNotBlank() && it != b.userID } ?: "个人名片"
     is MessageBody.File -> b.name
     else -> ""
 }
@@ -1691,7 +1749,7 @@ private fun ChatSearchDialog(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        if (msg.sendID == me) "我" else msg.senderNickname.ifBlank { if (isGroup) "群成员" else "对方" },
+                                        if (msg.sendID == me) "我" else msg.senderNickname.trim().takeIf { it.isNotBlank() && it != msg.sendID } ?: if (isGroup) "群成员" else "对方",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

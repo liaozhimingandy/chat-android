@@ -135,7 +135,7 @@ class ContactRepository @Inject constructor(
     suspend fun lookupUser(identifier: String): Result<AimUser> = runCatching {
         val uid = sdk.currentUserID()
         val target = identifier.trim()
-        if (target.isBlank()) throw com.aim.core.common.AimError(1001, "请输入对方用户名或用户 ID")
+        if (target.isBlank()) throw com.aim.core.common.AimError(1001, "请输入对方用户名")
         if (target == uid) throw com.aim.core.common.AimError(1001, "不能添加自己为好友")
         val client = sdk.ensureClient()
         val looksLikeUserName = USERNAME_REGEX.matches(target) && !target.contains('-')
@@ -161,7 +161,7 @@ class ContactRepository @Inject constructor(
     suspend fun addFriend(toUserID: String, reqMsg: String): Result<Unit> = runCatching {
         val uid = sdk.currentUserID()
         val target = toUserID.trim()
-        if (target.isBlank()) throw com.aim.core.common.AimError(1001, "请输入对方用户 ID")
+        if (target.isBlank()) throw com.aim.core.common.AimError(1001, "请输入对方用户名")
         if (target == uid) throw com.aim.core.common.AimError(1001, "不能添加自己为好友")
         sdk.ensureClient().im.addFriend(target, reqMsg.trim().ifBlank { "你好，我想加你为好友" })
         refresh()

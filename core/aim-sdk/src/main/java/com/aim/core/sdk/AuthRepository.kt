@@ -205,7 +205,7 @@ class AuthRepository @Inject constructor(
         // 这样冷启动/后台进程被回收后返回前台，都不会再闪「正在恢复登录状态」。
         candidates.firstOrNull()?.let { cached ->
             _state.value = SessionState.SignedIn(
-                AimUser(cached.userID, cached.nickname.ifBlank { cached.userID }, cached.faceURL),
+                AimUser(cached.userID, cached.visibleNickname, cached.faceURL),
                 cached,
             )
         }
@@ -237,7 +237,7 @@ class AuthRepository @Inject constructor(
                 val saved = vault.sessions().firstOrNull { it.userID == candidate.userID }
                 if (saved != null) {
                     _state.value = SessionState.SignedIn(
-                        AimUser(saved.userID, saved.nickname.ifBlank { saved.userID }, saved.faceURL),
+                        AimUser(saved.userID, saved.visibleNickname, saved.faceURL),
                         saved,
                         // 离线冷启动属于预期场景：消息页已有断网横幅，不再叠加一条“网络异常”错误。
                         error = if (NetworkStatus.online.value) "网络异常，正在重连…" else null,
@@ -314,6 +314,7 @@ class AuthRepository @Inject constructor(
         if (saved.expiresAt - System.currentTimeMillis() > TOKEN_REFRESH_AHEAD_MS) return
         if (saved.refreshToken.isBlank()) return
         if (!refreshMutex.tryLock()) return
+        var needsRecovery = false
         try {
             val epoch = sessionEpoch.get()
             val tokens = refreshTokenWithRetry(saved.refreshToken, saved.deviceId.ifBlank { device.deviceId() })
@@ -333,19 +334,25 @@ class AuthRepository @Inject constructor(
                 _state.value = latest.copy(session = renewed)
             }
             android.util.Log.i("AuthRepo", "periodic token refreshed uid=${renewed.userID} exp=${renewed.expiresAt}")
+            // Go SDK 可能已经因旧 Token 自行登出并关闭 SQLite；单纯 setToken 不会重开本地库和长连接。
+            // 释放互斥锁后必须走 onTokenExpired 的重建流程，不能停留在 TOKEN_EXPIRED 假死。
+            if (sdk.connectionState.value == SdkConnectionState.TOKEN_EXPIRED) {
+                needsRecovery = true
+            }
         } finally {
             refreshMutex.unlock()
         }
+        if (needsRecovery) onTokenExpired()
     }
 
     suspend fun loginWithBroker(userID: String, nickname: String, register: Boolean = false): Result<Unit> = runCatching {
         val uid = userID.trim()
-        if (uid.isBlank()) throw AimError(1001, "请输入账号（用户ID）")
+        if (uid.isBlank()) throw AimError(1001, "请输入账号")
         _state.value = SessionState.Loading
         try {
             val cfg = settings.serverConfigOnce()
             val (token, brokerUser) = if (register) {
-                broker.brokerRegister(cfg.brokerUrl, uid, nickname.trim().ifBlank { uid }, "")
+                broker.brokerRegister(cfg.brokerUrl, uid, nickname.trim().ifBlank { "用户" }, "")
             } else {
                 broker.brokerLogin(cfg.brokerUrl, uid, nickname.trim())
             }
@@ -366,10 +373,10 @@ class AuthRepository @Inject constructor(
             val claims = runCatching { sdk.parseToken(token) }.getOrNull()
             val claimUserId = claims?.userID?.takeIf { it.isNotBlank() } ?: JwtUtils.userId(token)
             val uid = userIDHint.trim().ifBlank { claimUserId }
-            if (uid.isBlank()) throw AimError(1001, "无法从 Token 解析 UserID，请同时填写用户 ID")
+            if (uid.isBlank()) throw AimError(1001, "无法从 Token 解析账号信息，请同时填写账号标识")
             val platformID = claims?.platformID?.takeIf { it > 0 } ?: JwtUtils.platformId(token)
             if (platformID == 10) throw AimError(1001, "管理员 Token 不能直接登录，请使用用户 Token")
-            completeLogin(AimUser(uid, uid), token)
+            completeLogin(AimUser(uid, ""), token)
         } catch (e: Throwable) {
             _state.value = SessionState.SignedOut(vault.sessions(), sdk.mapError(e).message)
             throw e
@@ -392,14 +399,14 @@ class AuthRepository @Inject constructor(
         val fetched = if (!NetworkStatus.online.value) null else runCatching {
             withTimeoutOrNull(6_000) { fetchUser(uid) }
         }.getOrNull()
-        val user = fetched ?: hint.copy(nickname = hint.nickname.ifBlank { uid })
+        val user = fetched ?: hint.copy(nickname = hint.visibleNickname)
         // 登录过程中会话已被登出 / 被踢 / token 失效恢复接管：这次登录的结果作废，
         // 不能把旧会话重新写回 vault 和登录态（否则会出现「SDK 已失效但界面还停在主页面」）。
         if (sessionEpoch.get() != epoch) throw AimError(AimError.AUTH, "登录状态已失效，请重新登录")
         val session = AppSession(
             userID = user.userID,
             token = token,
-            nickname = user.nickname,
+            nickname = user.visibleNickname,
             faceURL = user.faceURL,
             expiresAt = JwtUtils.expiresAt(token),
             refreshToken = refreshToken,
@@ -438,7 +445,7 @@ class AuthRepository @Inject constructor(
                 throw AimError(AimError.AUTH, "认证服务未返回 AIM Token")
             }
             val user = completeLogin(
-                AimUser(tokens.userID, tokens.userID),
+                AimUser(tokens.userID, ""),
                 tokens.accessToken,
                 refreshToken = tokens.refreshToken,
                 deviceId = tokens.deviceID.ifBlank { device.deviceId() },
@@ -803,7 +810,7 @@ class AuthRepository @Inject constructor(
                 if (user == null) return@onSuccess
                 // 资料回写期间会话可能已被登出 / token 失效恢复接管：不能把旧会话写回去
                 if (sessionEpoch.get() != epoch) return@onSuccess
-                val session = current.session.copy(nickname = user.nickname, faceURL = user.faceURL)
+                val session = current.session.copy(nickname = user.visibleNickname, faceURL = user.faceURL)
                 runCatching { vault.upsert(session, makeActive = true) }
                 _state.value = current.copy(user = user, session = session, error = null)
             }
@@ -840,13 +847,16 @@ class AuthRepository @Inject constructor(
      * 3. Refresh Token 也不可用时才回到登录页并给出明确原因；
      *    网络类错误保留本地会话，下次冷启动仍可自动恢复。
      */
-    private suspend fun onTokenExpired() {
+    private suspend fun onTokenExpired(force: Boolean = false) {
         // 离线属于正常场景：保留本地登录态和会话库，等网络恢复后再由网关重新校验。
         if (!NetworkStatus.online.value) return
-        // 同一时刻只跑一次恢复：网关拒连时可能连续发出多次 token 失效事件
-        if (!refreshMutex.tryLock()) return
-        try {
+        // 同一时刻只跑一次恢复：网关拒连时可能连续发出多次 token 失效事件。
+        // 必须等待正在进行的周期刷新释放锁，不能 tryLock 失败就直接丢弃，否则会停留在 TOKEN_EXPIRED。
+        refreshMutex.withLock {
             val current = _state.value as? SessionState.SignedIn ?: return
+            val conn = sdk.connectionState.value
+            if (!force && conn != SdkConnectionState.TOKEN_EXPIRED) return
+            if (force && conn !in setOf(SdkConnectionState.TOKEN_EXPIRED, SdkConnectionState.CLOSED)) return
             val uid = current.user.userID
             val now = System.currentTimeMillis()
             if (now - tokenRecoverWindowStart > TOKEN_RECOVER_WINDOW_MS) {
@@ -894,10 +904,29 @@ class AuthRepository @Inject constructor(
                     abandonSession(uid, "登录已过期，请重新登录", keepSaved = false)
                 }
             }
-        } finally {
-            refreshMutex.unlock()
         }
     }
+
+    /**
+     * 页面「登录态失效」横幅上的「重试」：等待刷新互斥锁后强制重建 SDK 会话。
+     * 仅在 SDK 真的处于 TOKEN_EXPIRED/CLOSED 时执行，正常重连中的状态不打断 SDK 自身退避。
+     */
+    suspend fun retryConnection(): Boolean {
+        val current = _state.value as? SessionState.SignedIn ?: return false
+        val conn = sdk.connectionState.value
+        if (conn !in setOf(SdkConnectionState.TOKEN_EXPIRED, SdkConnectionState.CLOSED)) return false
+        val online = NetworkStatus.online.value
+        if (!online) return false
+        // 用户主动重试视为新一轮恢复窗口，清空连续失败计数。
+        tokenRecoverWindowStart = 0L
+        tokenRecoverCount = 0
+        onTokenExpired(force = true)
+        return _state.value.isSignedInWith(current.user.userID) &&
+            sdk.connectionState.value !in setOf(SdkConnectionState.TOKEN_EXPIRED, SdkConnectionState.CLOSED)
+    }
+
+    private fun SessionState.isSignedInWith(uid: String): Boolean =
+        this is SessionState.SignedIn && user.userID == uid
 
     /** 当前会话已不可恢复：丢弃失效的 SDK 客户端并回到登录页（绝不清理本地聊天数据库）。 */
     private suspend fun abandonSession(uid: String, message: String, keepSaved: Boolean) {

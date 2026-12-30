@@ -76,7 +76,11 @@ fun AccountSecurityScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(user?.displayName ?: "未登录", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(user?.let { it.identityLabel } ?: "请先登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (user == null) {
+                            Text("请先登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (user.identityLabel.isNotBlank()) {
+                            Text(user.identityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -163,11 +167,10 @@ fun AccountSecurityScreen(
 @Composable
 private fun SavedAccountRow(session: AppSession, checked: Boolean, enabled: Boolean, onSwitch: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        AimAvatar(session.nickname.ifBlank { session.userID }, session.faceURL, size = 40.dp)
+        AimAvatar(session.displayName, session.faceURL, size = 40.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(session.nickname.ifBlank { session.userID }, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(session.userID, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(session.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         }
         Switch(checked = checked, enabled = enabled && !checked, onCheckedChange = { if (it) onSwitch() })
     }

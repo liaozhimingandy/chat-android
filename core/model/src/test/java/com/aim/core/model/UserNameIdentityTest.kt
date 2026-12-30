@@ -13,11 +13,21 @@ import org.junit.Test
 class UserNameIdentityTest {
 
     @Test
-    fun `未设置用户名时身份标识回退到用户 ID`() {
+    fun `未设置用户名时身份标识为空且绝不回退到用户 ID`() {
         val user = AimUser(userID = "0190f0aa-1111-7000-8000-000000000001", nickname = "小明")
         assertEquals("", user.userName)
-        assertEquals(user.userID, user.identityLabel)
+        assertEquals("", user.identityLabel)
         assertEquals("小明", user.displayName)
+    }
+
+    @Test
+    fun `昵称为空或历史昵称为用户 ID 时展示通用称呼`() {
+        val empty = AimUser(userID = "u_internal_1", nickname = "")
+        assertEquals("用户", empty.displayName)
+        assertEquals("", empty.identityLabel)
+
+        val legacy = AimUser(userID = "u_internal_2", nickname = "u_internal_2")
+        assertEquals("用户", legacy.displayName)
     }
 
     @Test

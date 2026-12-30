@@ -71,7 +71,7 @@ private fun AimLegalScreen(title: String, sections: List<LegalSection>, onBack: 
 private val USER_AGREEMENT = listOf(
     LegalSection(
         "一、服务说明",
-        "AIM 为你提供即时消息、语音与视频通话、群聊等通讯服务。使用本服务即表示你已阅读并同意本协议。",
+        "本应用为你提供即时消息、语音与视频通话、群聊等通讯服务。使用本服务即表示你已阅读并同意本协议。",
     ),
     LegalSection(
         "二、帐号与使用",

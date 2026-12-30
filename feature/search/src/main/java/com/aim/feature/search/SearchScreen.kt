@@ -62,7 +62,7 @@ fun SearchScreen(
         Spacer(Modifier.height(8.dp))
         AimInfoBanner(s.limitation, tone = AimBannerTone.INFO, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         when {
-            !s.hasQuery -> AimEmptyState("输入关键词开始搜索", "可搜索好友的昵称、备注、ID、标签，以及群聊名称和会话", Icons.Rounded.Search)
+            !s.hasQuery -> AimEmptyState("输入关键词开始搜索", "可搜索好友的昵称、备注、标签，以及群聊名称和会话", Icons.Rounded.Search)
             s.total == 0 && s.refreshing -> com.aim.core.design.components.AimLoading("正在刷新搜索数据…")
             s.total == 0 -> AimEmptyState("没有匹配结果", "未在好友、群聊和已加载会话中找到「${s.query.trim()}」", Icons.Rounded.Search)
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -75,10 +75,12 @@ fun SearchScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(f.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "用户 ID：${f.friendUserID}" + (if (f.tags.isNotEmpty()) " · " + f.tags.joinToString(" ") { "#$it" } else ""),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
+                                if (f.tags.isNotEmpty()) {
+                                    Text(
+                                        f.tags.joinToString(" ") { "#$it" },
+                                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                             }
                         }
                     }

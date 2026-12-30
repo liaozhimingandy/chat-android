@@ -310,7 +310,7 @@ fun CallScreen(
         AlertDialog(
             onDismissRequest = { showInvite = false },
             title = { Text("邀请成员加入群通话") },
-            text = { AimTextField(inviteIDs, { inviteIDs = it }, label = "用户 ID（逗号分隔）", placeholder = "u1,u2") },
+            text = { AimTextField(inviteIDs, { inviteIDs = it }, label = "成员账号（逗号分隔）", placeholder = "输入成员账号") },
             confirmButton = {
                 TextButton(enabled = inviteIDs.isNotBlank(), onClick = {
                     viewModel.invite(active.callID, inviteIDs); showInvite = false
@@ -325,10 +325,10 @@ fun CallScreen(
 @Composable
 private fun VoiceCallStage(active: ActiveCallUi, modifier: Modifier = Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        AimAvatar(active.peerName.ifBlank { active.peerID }, null, size = 112.dp)
+        AimAvatar(active.peerName.ifBlank { if (active.groupCall) "群通话" else "对方" }, null, size = 112.dp)
         Spacer(Modifier.height(14.dp))
         Text(
-            active.peerName.ifBlank { active.peerID },
+            active.peerName.ifBlank { if (active.groupCall) "群通话" else "对方" },
             color = Color.White,
             style = MaterialTheme.typography.titleLarge,
             maxLines = 1,
@@ -355,7 +355,7 @@ private fun VideoCallStage(
         val bigTrack = if (bigIsLocal) localTrack else remote?.track
         val smallTrack = if (bigIsLocal) remote?.track else localTrack
         val smallIsLocal = !bigIsLocal
-        val peerName = active.peerName.ifBlank { active.peerID }
+        val peerName = active.peerName.ifBlank { if (active.groupCall) "群通话" else "对方" }
         val canSwap = remote != null && localTrack != null
 
         if (bigTrack != null) {
@@ -810,10 +810,10 @@ fun IncomingCallOverlay(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            AimAvatar(incoming.peerName.ifBlank { incoming.peerID }, null, size = if (landscape) 84.dp else 112.dp)
+            AimAvatar(incoming.peerName.ifBlank { "未知来电" }, null, size = if (landscape) 84.dp else 112.dp)
             Spacer(Modifier.height(if (landscape) 10.dp else 16.dp))
             Text(
-                incoming.peerName.ifBlank { incoming.peerID },
+                incoming.peerName.ifBlank { "未知来电" },
                 color = Color.White,
                 style = if (landscape) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center,

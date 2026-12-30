@@ -39,7 +39,7 @@ class ModelsTest {
 
     @Test fun friendHandlesInvalidExGracefully() {
         val f = Friend(friendUserID = "u3", ex = "not-json")
-        assertEquals("u3", f.displayName)
+        assertEquals("好友", f.displayName)
         assertTrue(f.tags.isEmpty())
         assertEquals("", f.groupName)
     }

@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.aim.core.design.components.AimBannerTone
@@ -62,6 +63,10 @@ fun SettingsScreen(
     viewModel: ProfileViewModel = hiltViewModel(),
 ) {
     val s by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val appLabel = remember(context) {
+        runCatching { context.packageManager.getApplicationLabel(context.applicationInfo).toString() }.getOrDefault("快聊")
+    }
     var showAccounts by remember { mutableStateOf(false) }
     val currentUserID = (s.session as? com.aim.core.sdk.SessionState.SignedIn)?.user?.userID
     Column(Modifier.fillMaxSize()) {
@@ -109,7 +114,7 @@ fun SettingsScreen(
                 title = "支持",
                 items = listOf(
                     AimSettingItem(Icons.Rounded.VolunteerActivism, "帮助与反馈", onClick = onOpenHelp),
-                    AimSettingItem(Icons.Rounded.Info, "关于 AIM", onClick = onOpenAbout),
+                    AimSettingItem(Icons.Rounded.Info, "关于 $appLabel", onClick = onOpenAbout),
                 ),
                 modifier = Modifier.padding(bottom = 18.dp),
             )
@@ -159,7 +164,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                account.nickname.ifBlank { "帐号" },
+                                account.displayName,
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.weight(1f),
                             )

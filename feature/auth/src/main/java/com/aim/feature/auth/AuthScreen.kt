@@ -68,18 +68,18 @@ import java.io.File
 /**
  * 登录页：一张全屏背景图 + 应用图标和名称 + 隐私勾选 + 一个主题色登录按钮。
  *
- * - 名称取自 `@string/app_name`，由构建环境决定（测试环境「AIM测试版」/ 生产环境「AIM」）；
+ * - 名称取自 `@string/app_name`，由构建配置决定（当前主包统一为「快聊」）；
  * - 背景图替换方式（运维不需要重新编译）：
  *   1. 首选 `Android/data/com.alsoapp.aim/files/login/login_bg.jpg`（或 .png / .webp），
  *      adb push 或文件管理器放进去即可，重新进入登录页就生效；
  *   2. 其次 `data/data` 内部目录同名文件（系统级运维可写入）；
  *   3. 都没有时使用随包内置的 `login_bg_default.jpg`；
  * - 必须勾选《用户协议》《隐私政策》才能登录；
- * - 右上角「设置」只出现在测试（debug）包：访问令牌登录 + 服务端地址配置。
+ * - 右上角「设置」与开发面板只在允许改服务地址的测试包出现，正式主包不显示。
  */
 @Composable
 fun AuthScreen(
-    appName: String = "AIM",
+    appName: String = "快聊",
     allowEndpointEdit: Boolean = false,
     onOpenTerms: (() -> Unit)? = null,
     onOpenPrivacy: (() -> Unit)? = null,
@@ -210,7 +210,7 @@ fun AuthScreen(
                 )
             }
 
-            // 开发调试面板：令牌登录 + 服务端地址（仅 debug 包）
+            // 开发调试面板：令牌登录 + 服务端地址（仅允许改地址的测试包）
             if (allowEndpointEdit && form.showServerConfig) {
                 Spacer(Modifier.height(18.dp))
                 DebugPanel(
@@ -397,7 +397,7 @@ private fun DebugPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(12.dp))
-            AimTextField(state.userID, onUserID, label = "用户 ID（可选）", leadingIcon = Icons.Rounded.Person)
+            AimTextField(state.userID, onUserID, label = "账号标识（可选）", leadingIcon = Icons.Rounded.Person)
             Spacer(Modifier.height(8.dp))
             AimTextField(
                 state.token, onToken,

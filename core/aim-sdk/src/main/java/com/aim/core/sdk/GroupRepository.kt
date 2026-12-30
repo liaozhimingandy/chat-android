@@ -163,7 +163,7 @@ class GroupRepository @Inject constructor(
 
     suspend fun invite(groupID: String, userIDs: List<String>, reason: String = ""): Result<Unit> = runCatching {
         val cleaned = userIDs.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-        if (cleaned.isEmpty()) throw com.aim.core.common.AimError(1001, "请输入要邀请的用户 ID")
+        if (cleaned.isEmpty()) throw com.aim.core.common.AimError(1001, "请选择要邀请的成员")
         sdk.ensureClient().im.inviteGroupMembers(groupID, cleaned, reason.trim())
         loadDetail(groupID)
     }

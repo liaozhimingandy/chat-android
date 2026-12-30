@@ -7,6 +7,9 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 
 /**
@@ -19,11 +22,13 @@ import android.util.Log
 object AimSoundPlayer {
     private const val TAG = "AimSoundPlayer"
     private const val MESSAGE_DEBOUNCE_MS = 700L
+    private const val VIBRATE_DEBOUNCE_MS = 700L
 
     @Volatile
     private var appContext: Context? = null
     private var messagePlayer: MediaPlayer? = null
     private var lastMessagePlayedAt = 0L
+    private var lastVibrateAt = 0L
 
     private var ringPlayer: MediaPlayer? = null
     private var ringCallID: String? = null
@@ -65,19 +70,28 @@ object AimSoundPlayer {
     fun playMessage() {
         val context = contextOrNull() ?: return
         val resId = rawId(context, "message")
-        if (resId == 0) return
+        if (resId == 0) {
+            Log.w(TAG, "message sound missing res=0")
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (now - lastMessagePlayedAt < MESSAGE_DEBOUNCE_MS) return
         lastMessagePlayedAt = now
         releaseMessagePlayer()
-        val player = runCatching { MediaPlayer.create(context, resId) }.getOrNull() ?: return
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        // 必须在 create 时注入 AudioAttributes：create(context, resId) 内部已 prepare，
+        // 之后再 setAudioAttributes 在部分机型会抛 IllegalStateException 导致提示音静默失败。
+        val player = runCatching {
+            MediaPlayer.create(context, resId, attrs, AudioManager.AUDIO_SESSION_ID_GENERATE)
+        }.getOrNull()
+        if (player == null) {
+            Log.w(TAG, "message sound create failed res=$resId")
+            return
+        }
         runCatching {
-            player.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .build(),
-            )
             player.setVolume(1f, 1f)
             player.setOnCompletionListener { mp ->
                 synchronized(this@AimSoundPlayer) {
@@ -85,7 +99,8 @@ object AimSoundPlayer {
                 }
                 runCatching { mp.release() }
             }
-            player.setOnErrorListener { mp, _, _ ->
+            player.setOnErrorListener { mp, what, extra ->
+                Log.w(TAG, "message player error what=$what extra=$extra")
                 synchronized(this@AimSoundPlayer) {
                     if (messagePlayer === mp) messagePlayer = null
                 }
@@ -94,7 +109,55 @@ object AimSoundPlayer {
             }
             messagePlayer = player
             player.start()
-        }.onFailure { runCatching { player.release() } }
+            Log.i(TAG, "message sound started res=$resId")
+        }.onFailure {
+            Log.w(TAG, "message sound start failed", it)
+            if (messagePlayer === player) messagePlayer = null
+            runCatching { player.release() }
+        }
+    }
+
+    /** 新消息振动：受应用内「消息振动」开关控制，系统静音或免打扰时跳过。 */
+    @Synchronized
+    fun vibrateMessage() {
+        val context = contextOrNull() ?: return
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (runCatching { am.ringerMode }.getOrDefault(AudioManager.RINGER_MODE_NORMAL) == AudioManager.RINGER_MODE_SILENT) {
+            Log.d(TAG, "vibrate skipped: ringer silent")
+            return
+        }
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager
+        val filter = runCatching { nm?.currentInterruptionFilter }.getOrNull()
+        if (filter != null &&
+            filter != android.app.NotificationManager.INTERRUPTION_FILTER_ALL &&
+            filter != android.app.NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        ) {
+            Log.d(TAG, "vibrate skipped: dnd filter=$filter")
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastVibrateAt < VIBRATE_DEBOUNCE_MS) return
+        val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (vibrator == null || !vibrator.hasVibrator()) {
+            Log.w(TAG, "vibrate skipped: no vibrator")
+            return
+        }
+        lastVibrateAt = now
+        runCatching {
+            val pattern = longArrayOf(0L, 220L, 120L, 220L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(pattern, -1)
+            }
+            Log.i(TAG, "message vibrate started")
+        }.onFailure { Log.w(TAG, "message vibrate failed", it) }
     }
 
     private fun releaseMessagePlayer() {

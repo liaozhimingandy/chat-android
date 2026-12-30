@@ -60,14 +60,14 @@ fun ProfileInfoScreen(
     val userNameUi by viewModel.userNameUi.collectAsState()
     val user = (s.session as? SessionState.SignedIn)?.user
     val clipboard = LocalClipboardManager.current
-    var nickname by remember(user?.userID) { mutableStateOf(user?.nickname.orEmpty()) }
+    var nickname by remember(user?.userID) { mutableStateOf(user?.visibleNickname.orEmpty()) }
     var faceURL by remember(user?.userID) { mutableStateOf(user?.faceURL.orEmpty()) }
     var userNameDraft by remember { mutableStateOf("") }
     LaunchedEffect(userNameUi.userName) { userNameDraft = userNameUi.userName }
     // 选中的本地图片先进入预览，确认后才上传替换
     var pendingAvatar by remember { mutableStateOf<Uri?>(null) }
-    LaunchedEffect(user?.nickname) {
-        if (!user?.nickname.isNullOrBlank()) nickname = user?.nickname.orEmpty()
+    LaunchedEffect(user?.visibleNickname) {
+        nickname = user?.visibleNickname.orEmpty()
     }
     LaunchedEffect(user?.faceURL) {
         if (!user?.faceURL.isNullOrBlank()) faceURL = user?.faceURL.orEmpty()
@@ -101,34 +101,24 @@ fun ProfileInfoScreen(
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(nickname.ifBlank { "未设置昵称" }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            if (user?.userName.isNullOrBlank()) "未设置用户名" else "${user?.userName}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(2.dp))
                         val hasUserName = !user?.userName.isNullOrBlank()
-                        val identityText = if (hasUserName) {
-                            "用户名：${user?.identityLabel.orEmpty()}"
-                        } else {
-                            "用户 ID：${user?.userID.orEmpty()}"
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                identityText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                enabled = !user?.userID.isNullOrBlank(),
-                                onClick = {
-                                    val text = user?.identityLabel?.takeIf { it.isNotBlank() } ?: return@IconButton
-                                    clipboard.setText(AnnotatedString(text))
-                                    viewModel.showNotice(if (hasUserName) "已复制用户名" else "已复制用户 ID")
-                                },
-                            ) { Icon(Icons.Rounded.ContentCopy, contentDescription = if (hasUserName) "复制用户名" else "复制用户 ID") }
+                        if (hasUserName) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "用户名：${user?.identityLabel.orEmpty()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val text = user?.identityLabel?.takeIf { it.isNotBlank() } ?: return@IconButton
+                                        clipboard.setText(AnnotatedString(text))
+                                        viewModel.showNotice("已复制用户名")
+                                    },
+                                ) { Icon(Icons.Rounded.ContentCopy, contentDescription = "复制用户名") }
+                            }
                         }
                     }
                 }

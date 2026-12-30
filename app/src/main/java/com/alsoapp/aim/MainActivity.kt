@@ -133,6 +133,16 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         handleAcceptAction(intent)
         intentState.value = intent
+        // 登录后尽早启动静默前台保活服务，避免退后台约 1 分钟后被 HyperOS 降级并断开连接。
+        lifecycleScope.launch {
+            authRepository.state.collect { state ->
+                when (state) {
+                    is SessionState.SignedIn -> notificationHelper.startKeepAlive()
+                    is SessionState.SignedOut -> notificationHelper.stopKeepAlive()
+                    else -> Unit
+                }
+            }
+        }
         setContent {
             val currentIntent = intentState.value
             val token = intentToken.intValue

@@ -309,6 +309,7 @@ internal fun describeSendFailure(code: Int, rawMessage: String, peerBlockedByMe:
     val lower = rawMessage.lowercase()
     return when {
         code == 1302 || lower.contains("blockedbypeer") || lower.contains("blocked by peer") ||
+            BLOCKED_STATUS_TOKEN.containsMatchIn(lower) ||
             lower.contains("has blocked you") || lower.contains("receiver has blocked") ||
             rawMessage.contains("存在黑名单关系") || rawMessage.contains("消息被拒收") ->
             if (peerBlockedByMe) "你已将对方拉入黑名单，无法发送消息"
@@ -323,3 +324,6 @@ internal fun describeSendFailure(code: Int, rawMessage: String, peerBlockedByMe:
         else -> null
     }
 }
+
+/** 服务端/SDK 历史版本把黑名单拒收序列化成了 blocked / blocked3 这类短错误串。 */
+private val BLOCKED_STATUS_TOKEN = Regex("\\bblocked\\d*\\b")

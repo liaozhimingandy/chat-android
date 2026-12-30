@@ -587,7 +587,7 @@ private fun FriendPickerList(
     onToggle: (String) -> Unit,
     onPick: (Friend) -> Unit,
 ) {
-    AimTextField(value = filter, onValueChange = onFilterChange, label = "搜索好友", placeholder = "昵称、用户名或用户 ID")
+    AimTextField(value = filter, onValueChange = onFilterChange, label = "搜索好友", placeholder = "昵称或用户名")
     Spacer(Modifier.height(6.dp))
     if (friends.isEmpty()) {
         Text(
@@ -630,7 +630,6 @@ private fun FriendPickerList(
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(friend.displayName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("用户 ID：${friend.friendUserID}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -663,7 +662,8 @@ private fun ConversationRow(
         // AIM 团队是正式单聊会话（si_），不是本地 n_ 系统通知伪会话，这里按 user_id 识别官方身份。
         val isAimTeam = AimTeamAccount.isAimTeam(item.peerID)
         val displayTitle = if (isAimTeam) AimTeamAccount.DISPLAY_NAME
-        else item.title.ifBlank { if (item.isGroup) "群聊" else "用户" }
+        else item.title.takeIf { it.isNotBlank() && it != item.peerID && it != item.conversationID }
+            ?: if (item.isGroup) "群聊" else "用户"
         // 未读角标微信式压在头像右上角：普通会话显示数字（>99 为 99+），
         // 免打扰会话/手动标为未读只显示一个小红点，不显示数字。
         val badgeCount = if (item.manualUnread && item.unreadCount == 0) 1 else item.unreadCount
@@ -739,7 +739,7 @@ private fun ConversationRow(
                 }
                 val previewText = when {
                     item.draft.isNotBlank() -> item.draft.replace("\n", " ")
-                    item.failed -> "发送失败：${item.preview}"
+                    item.failed -> if (item.preview.startsWith("发送失败")) item.preview else "发送失败：${item.preview}"
                     else -> item.preview
                 }
                 Text(

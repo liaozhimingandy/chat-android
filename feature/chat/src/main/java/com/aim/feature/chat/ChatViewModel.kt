@@ -419,7 +419,7 @@ class ChatViewModel @Inject constructor(
             var memberCount = 0
             var title = if (isGroup) {
                 com.aim.core.common.groupTitle(peer, groupNameCache, memberCount)
-            } else if (peer == uid) "我" else peer
+            } else if (peer == uid) "我" else "用户"
             var face = ""
             val mediaBase = runCatching { settings.serverConfigOnce().apiUrl }.getOrNull().orEmpty()
 
@@ -434,7 +434,7 @@ class ChatViewModel @Inject constructor(
                 muted = item.muted
                 pinned = item.isPinned
                 initialGroupAtType = item.groupAtType
-                if (!isGroup && item.title.isNotBlank() && title == peer) title = item.title
+                if (!isGroup && item.title.isNotBlank() && (title == "用户" || title == peer) && item.title != peer) title = item.title
                 if (face.isBlank()) face = item.faceURL
                 if (item.dissolved) {
                     dissolved = true
@@ -537,7 +537,7 @@ class ChatViewModel @Inject constructor(
                     refreshedMuted = item.muted
                     refreshedPinned = item.isPinned
                     if (saved.isBlank()) saved = item.draft
-                    if (!isGroup && (title == peer || title.isBlank()) && item.title.isNotBlank()) {
+                    if (!isGroup && (title == "用户" || title == peer || title.isBlank()) && item.title.isNotBlank() && item.title != peer) {
                         title = item.title
                         if (face.isBlank()) face = item.faceURL
                     }
@@ -665,7 +665,7 @@ class ChatViewModel @Inject constructor(
             content = entry.content,
             sendTime = entry.sendTime.takeIf { it > 0 } ?: System.currentTimeMillis(),
             status = MessageStatus.FAILED,
-            senderNickname = self?.nickname.orEmpty(),
+            senderNickname = self?.visibleNickname.orEmpty(),
             senderFaceURL = self?.faceURL.orEmpty(),
         )
     }
@@ -867,7 +867,7 @@ class ChatViewModel @Inject constructor(
                 val revoked = MessageContent.asRevokedNotice(
                     message,
                     revokerID = uid,
-                    revokerNickname = signedIn?.user?.nickname.orEmpty().ifBlank { message.senderNickname },
+                    revokerNickname = signedIn?.user?.visibleNickname.orEmpty().ifBlank { message.senderNickname },
                     revokeTime = System.currentTimeMillis(),
                 )
                 _state.update { cur ->
@@ -1163,7 +1163,7 @@ class ChatViewModel @Inject constructor(
             mentionTriggerIndex = -1
             return
         }
-        val name = if (type == MentionTypes.ALL) MentionTypes.ALL_NAME else displayName.trim().ifBlank { userID }
+        val name = if (type == MentionTypes.ALL) MentionTypes.ALL_NAME else displayName.trim().takeIf { it.isNotBlank() && it != userID } ?: "群成员"
         if (type != MentionTypes.ALL && userID.isBlank()) return
         val label = "@$name"
         val text = st.draft
@@ -1746,10 +1746,13 @@ class ChatViewModel @Inject constructor(
                     .put("atUserList", atUser)
                     .put("atUsersInfo", atInfo)
                 payload.quoted?.let { quoted ->
+                    val quoteSender = quoted.senderNickname.trim()
+                        .takeIf { it.isNotBlank() && it != quoted.sendID }
+                        ?: if (quoted.sendID == uid) "我" else if (s.isGroup) "群成员" else "对方"
                     obj.put(
                         "quoteMessage",
                         JSONObject()
-                            .put("senderNickname", quoted.senderNickname.ifBlank { quoted.sendID })
+                            .put("senderNickname", quoteSender)
                             .put("contentType", quoted.contentType)
                             .put("content", quoted.content),
                     )
@@ -1758,7 +1761,11 @@ class ChatViewModel @Inject constructor(
             }
             is OutgoingPayload.Quote -> {
                 val quoted = JSONObject()
-                    .put("senderNickname", payload.quoted.senderNickname.ifBlank { payload.quoted.sendID })
+                val quoteSender = payload.quoted.senderNickname.trim()
+                    .takeIf { it.isNotBlank() && it != payload.quoted.sendID }
+                    ?: if (payload.quoted.sendID == uid) "我" else if (s.isGroup) "群成员" else "对方"
+                quoted
+                    .put("senderNickname", quoteSender)
                     .put("contentType", payload.quoted.contentType)
                     .put("content", payload.quoted.content)
                 ContentTypes.QUOTE to JSONObject().put("text", payload.text).put("quoteMessage", quoted).toString()
@@ -1818,7 +1825,7 @@ class ChatViewModel @Inject constructor(
             content = content,
             sendTime = System.currentTimeMillis(),
             status = MessageStatus.SENDING,
-            senderNickname = self?.nickname.orEmpty(),
+            senderNickname = self?.visibleNickname.orEmpty(),
             senderFaceURL = self?.faceURL.orEmpty(),
         )
     }
@@ -2021,7 +2028,7 @@ fun onMediaPicked(uri: Uri?, name: String = "", kind: String = "image", confirm:
             return
         }
         _state.update { it.copy(attachmentMenuOpen = false, error = null, notice = null) }
-        enqueueSend(OutgoingPayload.Card(userID.trim(), nickname.trim().ifBlank { userID.trim() }, faceURL.trim()))
+        enqueueSend(OutgoingPayload.Card(userID.trim(), nickname.trim().takeIf { it.isNotBlank() && it != userID.trim() } ?: "个人名片", faceURL.trim()))
     }
 
     // ---- 聊天内查找聊天记录（微信：聊天页 → 查找聊天记录） ----

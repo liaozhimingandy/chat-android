@@ -53,10 +53,28 @@ class NotificationCoordinator @Inject constructor(
                 when (conn) {
                     SdkConnectionState.CONNECTED -> {
                         val uid = sdk.currentUserID()
-                        if (uid.isNotBlank()) knownAccountID = uid
+                        if (uid.isNotBlank()) {
+                            knownAccountID = uid
+                            // HyperOS 等系统会在退后台约 1 分钟后把普通进程降级为 cached 并切断网络，
+                            // 用静默前台服务保住长连接，消息才能持续通过本地通知提醒。
+                            helper.startKeepAlive()
+                        }
                     }
-                    SdkConnectionState.LOGGED_OUT, SdkConnectionState.CLOSED,
-                    SdkConnectionState.KICKED, SdkConnectionState.TOKEN_EXPIRED -> {
+                    SdkConnectionState.LOGGED_OUT, SdkConnectionState.KICKED,
+                    SdkConnectionState.TOKEN_EXPIRED -> {
+                        helper.stopKeepAlive()
+                        val uid = knownAccountID.ifBlank { sdk.currentUserID() }
+                        if (uid.isNotBlank()) {
+                            helper.clearAllFor(uid)
+                            localUnread.keys.removeIf { it.startsWith("$uid|") }
+                        }
+                        synchronized(localUnread) { localUnread.clear() }
+                        knownAccountID = ""
+                        AimSoundPlayer.stopIncomingRing()
+                        AimSoundPlayer.releaseAll()
+                        AimVoicePlayer.reset()
+                    }
+                    SdkConnectionState.CLOSED -> {
                         val uid = knownAccountID.ifBlank { sdk.currentUserID() }
                         if (uid.isNotBlank()) {
                             helper.clearAllFor(uid)
@@ -74,8 +92,19 @@ class NotificationCoordinator @Inject constructor(
         }
         scope.launch {
             sdk.events.collect { event ->
+                // 登录建立连接事件可能早于 AimSdkManager 写入 loginUserID，导致上面的
+                // connectionState 分支漏启保活；任何后续事件到达时补一次启动即可。
+                if (sdk.currentUserID().isNotBlank()) {
+                    runCatching { helper.startKeepAlive() }
+                }
                 when (event) {
-                    is AimSdkEvent.MessageReceived -> scope.launch { handleMessage(event) }
+                    // Capture the account at event receipt time. If the user logs out or switches
+                    // accounts before this coroutine runs, the event must not be posted under the
+                    // next account's notification tag (cross-account notification leak).
+                    is AimSdkEvent.MessageReceived -> {
+                        val eventAccountID = sdk.currentUserID()
+                        scope.launch { handleMessage(event, eventAccountID) }
+                    }
                     is AimSdkEvent.Rtc -> scope.launch { handleRtc(event) }
                     else -> Unit
                 }
@@ -92,9 +121,9 @@ class NotificationCoordinator @Inject constructor(
         }
     }
 
-    private suspend fun handleMessage(event: AimSdkEvent.MessageReceived) = messageMutex.withLock {
-        val me = sdk.currentUserID()
-        if (me.isBlank()) return@withLock
+    private suspend fun handleMessage(event: AimSdkEvent.MessageReceived, eventAccountID: String) = messageMutex.withLock {
+        val me = eventAccountID
+        if (me.isBlank() || sdk.currentUserID() != me) return@withLock
         knownAccountID = me
         val m = event.message
         // Own messages never trigger incoming message notifications or sounds.
@@ -111,28 +140,27 @@ class NotificationCoordinator @Inject constructor(
         val convID = conversationIdOf(event, me)
         // 过滤掉"给自己"的会话（AIM ID Standard 1.1：si_<a>$<b>，自己与自己会得到 si_me$me）。
         if (convID.isBlank() || convID == ConversationIds.direct(me, me)) return@withLock
-        // The conversation currently visible in the foreground suppresses duplicate alerts.
+        // The conversation currently visible in the foreground still plays the in-app
+        // sound/vibration (according to settings), but suppresses the notification shade.
         val appInForeground = AimAppState.appInForeground
         val visibleConversation = AimAppState.currentConversationID
+        val foregroundVisible = appInForeground && visibleConversation == convID
         android.util.Log.d(TAG, "incoming conv=$convID account=$me fg=$appInForeground visible=$visibleConversation")
-        if (appInForeground && visibleConversation == convID) {
-            android.util.Log.d(TAG, "skip: foreground conversation conv=$convID")
-            return@withLock
-        }
 
         var item = conversations.state.value.items.firstOrNull { it.conversationID == convID }
         if (item == null) {
             // ConversationRepository refreshes shortly after MessageReceived; give it one short chance
             // to supply title/mute metadata without blocking the event stream.
             delay(220)
+            if (sdk.currentUserID() != me) return@withLock
             item = conversations.state.value.items.firstOrNull { it.conversationID == convID }
         }
         val muted = item?.muted == true
-        val sender = m.senderNickname.ifBlank {
-            if (m.groupID.isNotBlank()) m.sendID else (item?.title ?: m.sendID)
-        }
-        val title = item?.title?.ifBlank { null }
-            ?: if (m.groupID.isNotBlank()) (m.groupID.ifBlank { "群聊" }) else sender.ifBlank { "AIM 新消息" }
+        val sender = m.senderNickname.trim().takeIf { it.isNotBlank() && it != m.sendID }
+            ?: if (m.groupID.isNotBlank()) "群成员" else "对方"
+        val itemTitle = item?.title?.takeIf { it.isNotBlank() && it != m.sendID }
+        val title = itemTitle
+            ?: if (m.groupID.isNotBlank()) "群聊" else sender
         val body = runCatching { m.preview }.getOrNull()?.ifBlank { null } ?: "[新消息]"
         // 只有真实 @ 到当前登录用户的群消息才使用 @ 提醒文案；未命中的群成员按普通消息通知。
         val atMe = runCatching {
@@ -169,13 +197,34 @@ class NotificationCoordinator @Inject constructor(
                     .put("dnd", JSONObject().put("enabled", dnd).put("startMinute", 0).put("endMinute", 0)),
             )
         }.getOrNull()
-        if (policy == null || !policy.notify) {
-            android.util.Log.d(TAG, "policy suppressed conv=$convID reason=${policy?.reason ?: "error"}")
-            // 微信行为：正在看这个会话时不推通知栏，只给应用内提示音（静音会话不发提示音）。
-            if (policy?.reason == "foreground_conversation" && soundEnabled && !muted) AimSoundPlayer.playMessage()
+        if (foregroundVisible) {
+            // 正在看这个会话：不推通知栏，但按设置播放应用内提示音与振动（静音会话、免打扰不提醒）。
+            if (!dnd && !muted) {
+                if (soundEnabled) AimSoundPlayer.playMessage()
+                if (vibrateSetting) AimSoundPlayer.vibrateMessage()
+                android.util.Log.i(
+                    TAG,
+                    "foreground conversation conv=$convID sound=$soundEnabled vibrate=$vibrateSetting",
+                )
+            } else {
+                android.util.Log.d(TAG, "foreground conversation suppressed conv=$convID dnd=$dnd muted=$muted")
+            }
             return@withLock
         }
-        // 后台：提示音交给 Android 通知渠道播放 message.wav。
+        if (policy != null) {
+            if (!policy.notify) {
+                android.util.Log.d(TAG, "policy suppressed conv=$convID reason=${policy.reason}")
+                return@withLock
+            }
+        } else if (dnd || muted) {
+            // SDK policy unavailable: local fallback keeps DND / muted conversation quiet.
+            android.util.Log.d(TAG, "policy fallback suppressed conv=$convID dnd=$dnd muted=$muted")
+            return@withLock
+        }
+        val allowSound = soundEnabled && !dnd && (policy?.sound ?: !muted)
+        val allowVibrate = vibrateSetting && !dnd && (policy?.vibrate ?: !muted)
+        // 后台/非当前会话：交给所选 Android 通知渠道播放 message.wav 与振动，保证系统按重要通知展示为卡片；
+        // 应用内开关通过切换 4 个专用渠道严格生效。
         // 通知栏大图标使用发送者头像；关闭预览时不加载头像，避免锁屏泄露联系人身份。
         val avatarURL = when {
             !preview -> null
@@ -183,6 +232,9 @@ class NotificationCoordinator @Inject constructor(
             else -> item?.faceURL?.takeIf { it.isNotBlank() }
         }
         val avatar = avatarURL?.let { avatarLoader.load(it) }
+        // Avatar/policy work may cross an account switch; never post an old account's message
+        // after logout or account switch has already torn down the session.
+        if (sdk.currentUserID() != me) return@withLock
         val posted = helper.postMessage(
             accountID = me,
             conversationID = convID,
@@ -192,11 +244,14 @@ class NotificationCoordinator @Inject constructor(
             time = time,
             unreadCount = unread,
             previewVisible = preview,
-            soundViaChannel = policy.sound && soundEnabled,
-            vibrate = policy.vibrate && vibrateSetting,
+            sound = allowSound,
+            vibrate = allowVibrate,
             avatar = avatar,
         )
-        android.util.Log.d(TAG, "policy=${policy.reason} sound=${policy.sound && soundEnabled} posted=$posted conv=$convID")
+        android.util.Log.i(
+            TAG,
+            "policy=${policy?.reason ?: "fallback"} sound=$allowSound vibrate=$allowVibrate posted=$posted conv=$convID",
+        )
     }
 
     private companion object {
@@ -220,7 +275,8 @@ class NotificationCoordinator @Inject constructor(
                 val profile = runCatching {
                     sdk.ensureClient().user.usersInfo(listOf(caller)).firstOrNull()
                 }.getOrNull()
-                val name = profile?.nickname.orEmpty().ifBlank { caller.ifBlank { "AIM 来电" } }
+                val name = profile?.nickname?.trim().orEmpty()
+                    .takeIf { it.isNotBlank() && it != caller } ?: "来电用户"
                 val avatar = profile?.faceURL?.takeIf { it.isNotBlank() }?.let { avatarLoader.load(it) }
                 helper.postIncomingCall(
                     accountID = me,
@@ -239,7 +295,7 @@ class NotificationCoordinator @Inject constructor(
                 val group = runCatching {
                     sdk.ensureClient().im.groupsInfo(listOf(groupID)).firstOrNull()
                 }.getOrNull()
-                val groupName = group?.groupName.orEmpty().ifBlank { groupID.ifBlank { "群通话" } }
+                val groupName = group?.groupName.orEmpty().trim().takeIf { it.isNotBlank() && it != groupID } ?: "群通话"
                 val avatar = group?.faceURL?.takeIf { it.isNotBlank() }?.let { avatarLoader.load(it) }
                 helper.postIncomingCall(
                     accountID = me,

@@ -18,6 +18,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -43,6 +44,10 @@ fun ScanLoginScreen(
     viewModel: ScanLoginViewModel = hiltViewModel(),
 ) {
     val s by viewModel.state.collectAsState()
+    val context = LocalContext.current
+    val appLabel = runCatching {
+        context.packageManager.getApplicationLabel(context.applicationInfo).toString()
+    }.getOrNull().orEmpty().ifBlank { "快聊" }
 
     LaunchedEffect(ticket) {
         if (ticket.isNotBlank()) viewModel.scan("aim://login?ticket=$ticket")
@@ -91,7 +96,7 @@ fun ScanLoginScreen(
             }
 
             AimInfoBanner(
-                "确认后，这台设备将获得你自己的 AIM 登录凭证，可以收发你的消息。请确认是你本人发起的登录。",
+                "确认后，这台设备将获得你自己的 $appLabel 登录凭证，可以收发你的消息。请确认是你本人发起的登录。",
                 tone = AimBannerTone.WARNING,
             )
             Spacer(Modifier.height(16.dp))

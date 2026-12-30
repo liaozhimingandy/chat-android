@@ -169,15 +169,15 @@ fun ChatMessageRow(
     val bareMedia = body is MessageBody.Image || body is MessageBody.Sticker ||
         body is MessageBody.Video || body is MessageBody.Location
     // 通话记录等系统类消息服务端不回 nickname，直接拿 sendID 当前两个字会露出用户 ID（如 "AI"）。
-    // 兜底顺序：好友备注 / 群内昵称（senderNames）→ 服务端昵称 → 对方昵称（单聊用会话标题）→ 自己显示「我」→ sendID。
-    val senderLabel = senderNames[message.sendID]?.takeIf { it.isNotBlank() }
-        ?: message.senderNickname.ifBlank {
-        when {
+    // 兜底顺序：好友备注 / 群内昵称（senderNames）→ 服务端昵称 → 对方昵称（单聊用会话标题）→ 自己显示「我」→ 通用称呼（绝不展示 sendID）。
+    val senderLabel = senderNames[message.sendID]?.takeIf { it.isNotBlank() && it != message.sendID }
+        ?: message.senderNickname.trim().takeIf { it.isNotBlank() && it != message.sendID }
+        ?: when {
             isMine -> "我"
-            !isGroup && peerName.isNotBlank() -> peerName
-            else -> message.sendID
+            !isGroup && peerName.isNotBlank() && peerName != message.sendID -> peerName
+            isGroup -> "群成员"
+            else -> "对方"
         }
-    }
     val callClickHandler = onCallRecordClick
     val callRecordClick: (() -> Unit)? =
         if (body is MessageBody.CallRecord && callClickHandler != null) ({ callClickHandler(body) }) else null
@@ -293,11 +293,12 @@ private fun MessageBodyContent(
             Text("共 ${body.count} 条消息", style = MaterialTheme.typography.labelSmall)
         }
         is MessageBody.Card -> Row(verticalAlignment = Alignment.CenterVertically) {
-            AimAvatar(body.nickname.ifBlank { body.userID }, body.faceURL, size = 38.dp)
+            val cardName = body.nickname.trim().takeIf { it.isNotBlank() && it != body.userID } ?: "个人名片"
+            AimAvatar(cardName, body.faceURL, size = 38.dp)
             Spacer(Modifier.width(8.dp))
             Column {
-                Text(body.nickname.ifBlank { body.userID }, style = MaterialTheme.typography.titleSmall)
-                Text("个人名片 · ${body.userID}", style = MaterialTheme.typography.labelSmall)
+                Text(cardName, style = MaterialTheme.typography.titleSmall)
+                Text("个人名片", style = MaterialTheme.typography.labelSmall)
             }
             Spacer(Modifier.width(8.dp))
             Icon(Icons.Rounded.Person, contentDescription = null, modifier = Modifier.size(16.dp))

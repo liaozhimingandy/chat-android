@@ -266,6 +266,10 @@ class AimSdkManager @Inject constructor(
         if (closeInBackground) {
             scope.launch(Dispatchers.IO) {
                 runCatching { withTimeoutOrNull(30_000) { old.close() } }
+                // 旧 AAR 的 AIMClient.close() 会无条件清空 AimRuntime 的全局媒体引擎；
+                // 若此期间新客户端已创建并挂载引擎，需在新旧客户端交接完成后重新登记，
+                // 否则后续通话会报 “no android media engine” 而只能信令接通、媒体建连失败。
+                restoreCurrentMediaEngine()
                 engine?.let { runCatching { withTimeoutOrNull(5_000) { it.release() } } }
             }
             eventAdapter.updateConnectionState(SdkConnectionState.CLOSED)
@@ -280,6 +284,15 @@ class AimSdkManager @Inject constructor(
             engine?.let { runCatching { withTimeoutOrNull(5_000) { it.release() } } }
         }
         eventAdapter.updateConnectionState(SdkConnectionState.CLOSED)
+    }
+
+    /** 重新登记当前客户端的媒体引擎（旧客户端后台关闭可能误清全局单例引用时的兜底）。 */
+    private fun restoreCurrentMediaEngine() {
+        val current = synchronized(stateLock) { client to mediaEngine }
+        val activeClient = current.first ?: return
+        val activeEngine = current.second ?: return
+        runCatching { activeClient.setMediaEngine(activeEngine) }
+            .onFailure { android.util.Log.w("AimSdk", "restore media engine failed: ${it.message}") }
     }
 
     private fun isUnknownHandle(t: Throwable): Boolean =

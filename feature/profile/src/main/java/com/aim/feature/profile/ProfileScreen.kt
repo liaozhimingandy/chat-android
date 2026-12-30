@@ -67,8 +67,13 @@ fun ProfileScreen(
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(user?.displayName ?: "未登录", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(2.dp))
-                    Text(if (user != null) user.identityLabel else "请先登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (user == null) {
+                        Spacer(Modifier.height(2.dp))
+                        Text("请先登录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else if (user.identityLabel.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(user.identityLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 Icon(Icons.Rounded.ChevronRight, contentDescription = "个人资料", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }

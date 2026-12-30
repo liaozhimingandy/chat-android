@@ -298,7 +298,7 @@ class ConversationRepository @Inject constructor(
                         peerID = peerID,
                         title = prev?.title?.takeIf { it.isNotBlank() }
                             ?: if (isGroup) com.aim.core.common.groupTitle(peerID, dissolvedRegistry.nameOf(peerID), 0)
-                            else showName.ifBlank { peerID }.ifBlank { "用户" },
+                            else showName.trim().takeIf { it.isNotBlank() && it != peerID } ?: "用户",
                         faceURL = prev?.faceURL ?: c.faceURL,
                         unreadCount = c.unreadCount,
                         isPinned = c.isPinned,
@@ -387,9 +387,10 @@ class ConversationRepository @Inject constructor(
                         ?: user?.nickname?.takeIf { it.isNotBlank() }
                         ?: friend?.nickname?.takeIf { it.isNotBlank() }
                         // 离线时 c.showName 往往只是原始用户 ID：优先保留本地上一次解析出的昵称/备注
-                        ?: previousItem?.title?.takeIf { it.isNotBlank() }
-                        ?: showName.ifBlank { peerID }
-                }.orEmpty().ifBlank { previousItem?.title.orEmpty() }.ifBlank { peerID }
+                        ?: previousItem?.title?.takeIf { it.isNotBlank() && it != peerID }
+                        ?: showName.trim().takeIf { it.isNotBlank() && it != peerID }
+                        ?: "用户"
+                }.orEmpty().ifBlank { previousItem?.title?.takeIf { it != peerID }.orEmpty() }.ifBlank { "用户" }
                 val faceURL = (when {
                     isGroup -> group?.faceURL ?: c.faceURL
                     else -> user?.faceURL ?: friend?.faceURL ?: c.faceURL.ifBlank {
@@ -746,10 +747,10 @@ class ConversationRepository @Inject constructor(
                 title = when {
                     isGroup -> com.aim.core.common.groupTitle(peerID, "", 0)
                     peerID.isNotBlank() && peerID == uid -> "我"
-                    peerID.isNotBlank() -> peerID
+                    peerID.isNotBlank() -> "用户"
                     else -> "用户"
                 },
-                preview = outboxPreview(entry),
+                preview = outboxFailurePreview(entry),
                 previewTime = entry.sendTime,
                 failed = true,
                 manualUnread = entry.conversationID in manualUnreadIDs,
@@ -765,9 +766,20 @@ class ConversationRepository @Inject constructor(
         if (entry.sendTime + 10_000L < item.previewTime) return item
         return item.copy(
             failed = true,
-            preview = outboxPreview(entry),
+            preview = outboxFailurePreview(entry),
             previewTime = maxOf(item.previewTime, entry.sendTime),
         )
+    }
+
+    /**
+     * 会话列表的失败预览优先展示可处理的失败原因（黑名单/仅好友/网络等），
+     * 而不是把用户发送的原文（例如 blocked3）误当成错误提示。
+     * 历史未归一化的 blocked / blocked3 这类原始码仍回落到原文预览。
+     */
+    private fun outboxFailurePreview(entry: OutboxEntry): String {
+        val err = entry.error.trim()
+        if (err.isBlank() || LEGACY_RAW_BLOCKED_TOKEN.matches(err)) return outboxPreview(entry)
+        return err
     }
 
     private fun outboxPreview(entry: OutboxEntry): String {
@@ -809,5 +821,7 @@ class ConversationRepository @Inject constructor(
         const val RETRY_DELAY_MS = 900L
         /** 会话列表补充昵称/头像/群资料的单次网络等待上限；断网时不能把本地列表刷新卡死 */
         const val REMOTE_META_TIMEOUT_MS = 2500L
+        /** 历史版本落盘的原始黑名单错误码，列表预览不要把它当面向用户的说明 */
+        val LEGACY_RAW_BLOCKED_TOKEN = Regex("(?i)^blocked\\d*$")
     }
 }

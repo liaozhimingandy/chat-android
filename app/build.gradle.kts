@@ -33,8 +33,8 @@ val hasReleaseKeystore = releaseKeystorePath != null && rootProject.file(release
 
 /**
  * App 显示名称按构建环境区分，运维只需要改这两个 UTF-8 文本文件后重新构建：
- * - 测试（debug）包：app/appname/test.txt  → 默认 AIM测试版
- * - 生产（release）包：app/appname/prod.txt → 默认 AIM
+ * - 主包（debug / release）：app/appname/test.txt、prod.txt → 默认 快聊
+ * - 同机双开测试包（coexist）：固定 快聊互通测试，用于和主包同时安装区分
  * 名称会同时用于桌面图标名、登录页标题与 BuildConfig.AIM_APP_NAME。
  */
 fun appNameOf(fileName: String, fallback: String): String {
@@ -42,8 +42,8 @@ fun appNameOf(fileName: String, fallback: String): String {
     return f.takeIf { it.isFile }?.readText(Charsets.UTF_8)?.trim().orEmpty().ifBlank { fallback }
 }
 
-val aimAppNameProd = appNameOf("prod.txt", "AIM")
-val aimAppNameTest = appNameOf("test.txt", "AIM测试版")
+val aimAppNameProd = appNameOf("prod.txt", "快聊")
+val aimAppNameTest = appNameOf("test.txt", "快聊")
 
 /**
  * 构建号：yyMMddHHmm（如 2612221000），用于关于页展示与版本更新比较。
@@ -101,15 +101,14 @@ android {
     buildTypes {
         debug {
             isMinifyEnabled = false
-            // 生产服务使用 HTTPS/WSS，测试包默认指向同一组实际域名，仍可在端内切换地址。
+            // 主包（含本地 debug 构建）按正式版处理：固定官方地址，不暴露开发服务器配置。
             buildConfigField("String", "AIM_DEFAULT_API", "\"https://api.aim.alsoapp.com\"")
             buildConfigField("String", "AIM_DEFAULT_WS", "\"wss://ws.aim.alsoapp.com\"")
             buildConfigField("String", "AIM_DEFAULT_BROKER", "\"https://api.aim.alsoapp.com\"")
-            // 测试包允许在端内切换服务地址，便于联调。
-            buildConfigField("boolean", "AIM_ALLOW_ENDPOINT_EDIT", "true")
-            buildConfigField("String", "AIM_ENV_LABEL", "\"测试环境\"")
+            buildConfigField("boolean", "AIM_ALLOW_ENDPOINT_EDIT", "false")
+            buildConfigField("String", "AIM_ENV_LABEL", "\"正式环境\"")
             buildConfigField("String", "AIM_APP_NAME", "\"$aimAppNameTest\"")
-            // 测试包名称：AIM测试版（与生产包区分，便于同事辨别）
+            // 主包统一显示 快聊，不再带「测试版」字样
             resValue("string", "app_name", aimAppNameTest)
         }
         release {
@@ -133,8 +132,11 @@ android {
             initWith(getByName("debug"))
             applicationIdSuffix = ".test"
             matchingFallbacks += listOf("debug")
-            resValue("string", "app_name", "AIM互通测试")
-            buildConfigField("String", "AIM_APP_NAME", "\"AIM互通测试\"")
+            resValue("string", "app_name", "快聊互通测试")
+            buildConfigField("String", "AIM_APP_NAME", "\"快聊互通测试\"")
+            // 仅同机双开测试包保留开发联调入口与测试环境标识。
+            buildConfigField("boolean", "AIM_ALLOW_ENDPOINT_EDIT", "true")
+            buildConfigField("String", "AIM_ENV_LABEL", "\"测试环境\"")
         }
     }
     sourceSets {

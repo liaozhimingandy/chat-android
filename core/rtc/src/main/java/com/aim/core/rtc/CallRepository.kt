@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.util.Collections
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,7 +51,7 @@ data class CallParticipantUi(
     val nickname: String = "",
     val faceURL: String = "",
 ) {
-    val displayName: String get() = nickname.ifBlank { if (isLocal) "我" else userID.ifBlank { "成员" } }
+    val displayName: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID } ?: if (isLocal) "我" else "成员"
 }
 
 data class LiveVideoTrack(
@@ -95,7 +97,7 @@ data class ActiveCallUi(
     val localVideoTrack: VideoTrack? = null,
     val remoteVideoTracks: List<LiveVideoTrack> = emptyList(),
 ) {
-    val displayTitle: String get() = peerName.ifBlank { if (groupCall) "群通话" else peerID }
+    val displayTitle: String get() = peerName.ifBlank { if (groupCall) "群通话" else "通话" }
 }
 
 data class IncomingCallUi(
@@ -133,6 +135,11 @@ class CallRepository @Inject constructor(
     private var serviceSignature: String? = null
     private var cameraRetryCallID: String = ""
     private var cameraRetryCount: Int = 0
+
+    /** 最近一次已应用到系统音频路由的 callID|speakerEnabled，避免轮询重复切换。 */
+    @Volatile
+    private var appliedAudioRouteKey: String = ""
+    private val audioRouteMutex = Mutex()
 
     /** 主叫等待接听期间播放回铃音的 call_id；null 表示当前没有回铃音。 */
     @Volatile
@@ -201,6 +208,7 @@ class CallRepository @Inject constructor(
                         onTerminalEvent(isGroup, callID, data.reason.ifBlank { type.substringAfterLast('.') }, failed = type.endsWith("failed") || type.endsWith("timeout"))
                     }
                     type == "rtc.media.connected" -> {
+                        appliedAudioRouteKey = ""
                         syncMediaSnapshot()
                     }
                     type == "rtc.media.disconnected" -> {
@@ -217,9 +225,11 @@ class CallRepository @Inject constructor(
                     }
                     type == "rtc.call.reconnected" || type == "rtc.group.call.reconnected" -> {
                         updateActiveIfNotTerminal { it.copy(mediaReconnecting = false) }
+                        appliedAudioRouteKey = ""
                         syncMediaSnapshot()
                     }
                     type == "rtc.call.track_subscribed" || type.endsWith(".participant_joined") || type.endsWith(".participant_left") -> {
+                        if (type == "rtc.call.track_subscribed") appliedAudioRouteKey = ""
                         syncMediaSnapshot()
                         if (isGroup) scope.launch { runCatching { reconcileActive() } }
                     }
@@ -447,6 +457,7 @@ class CallRepository @Inject constructor(
                             }
                             is RoomEvent.Reconnected -> {
                                 updateActiveIfNotTerminal { it.copy(mediaReconnecting = false) }
+                                appliedAudioRouteKey = ""
                                 syncMediaSnapshot()
                             }
                             is RoomEvent.ParticipantDisconnected -> {
@@ -465,11 +476,13 @@ class CallRepository @Inject constructor(
                             }
                             is RoomEvent.ParticipantConnected -> {
                                 val a = _state.value.active
+                                appliedAudioRouteKey = ""
                                 syncMediaSnapshot()
                                 if (a?.groupCall == true) scope.launch { runCatching { reconcileActive() } }
                             }
                             is RoomEvent.TrackSubscribed, is RoomEvent.TrackUnsubscribed,
                             is RoomEvent.TrackPublished, is RoomEvent.TrackUnpublished -> {
+                                if (ev is RoomEvent.TrackSubscribed) appliedAudioRouteKey = ""
                                 syncMediaSnapshot()
                             }
                             is RoomEvent.ActiveSpeakersChanged -> {
@@ -541,7 +554,32 @@ class CallRepository @Inject constructor(
             ))
         }
         if (phaseChanged) syncCallService()
+        val latest = _state.value.active
+        if (latest != null && latest.callID == active.callID && latest.connected) {
+            // 媒体接通后首次把 UI 的扬声器状态真正应用到系统路由（此前只有手动切换才应用，
+            // 导致语音通话 UI 显示“扬声器”而实际仍走听筒）。
+            applyAudioRouteWhenConnected(latest.callID, latest.speakerEnabled)
+        }
         ensureLocalVideoStarted(active, local)
+    }
+
+    private fun applyAudioRouteWhenConnected(callID: String, speakerOn: Boolean) {
+        val key = "$callID|$speakerOn"
+        if (appliedAudioRouteKey == key) return
+        appliedAudioRouteKey = key
+        scope.launch {
+            audioRouteMutex.withLock {
+                val current = _state.value.active
+                if (current?.callID != callID || !current.connected || current.phase.isTerminal) {
+                    if (appliedAudioRouteKey == key) appliedAudioRouteKey = ""
+                    return@withLock
+                }
+                val enabled = current.speakerEnabled
+                val result = runCatching { sdk.ensureClient().media.speaker(enabled) }
+                CallAudioController.onConnectedOrRouteChanged(context, enabled)
+                appliedAudioRouteKey = if (result.isSuccess) "$callID|$enabled" else ""
+            }
+        }
     }
 
     /**
@@ -687,7 +725,7 @@ class CallRepository @Inject constructor(
     private suspend fun peerName(userID: String): String {
         if (userID.isBlank()) return ""
         return runCatching { sdk.ensureClient().user.usersInfo(listOf(userID)).firstOrNull()?.nickname }
-            .getOrNull().orEmpty().ifBlank { userID }
+            .getOrNull().orEmpty().trim().takeIf { it.isNotBlank() && it != userID }.orEmpty()
     }
 
     private suspend fun groupName(groupID: String): String =
@@ -944,6 +982,7 @@ class CallRepository @Inject constructor(
         if (!markFinalized(callID)) return Result.success(Unit)
 
         releaseMediaImmediately(cur)
+        appliedAudioRouteKey = ""
         CallAudioController.restoreAfterCall(context)
         val now = System.currentTimeMillis()
         val nowElapsed = CallStateRules.nowElapsed()
@@ -1016,6 +1055,7 @@ class CallRepository @Inject constructor(
         if (cur.phase.isTerminal) return
         if (!markFinalized(callID)) return
         releaseMediaImmediately(cur)
+        appliedAudioRouteKey = ""
         CallAudioController.restoreAfterCall(context)
         val now = System.currentTimeMillis()
         val nowElapsed = CallStateRules.nowElapsed()
@@ -1158,9 +1198,17 @@ class CallRepository @Inject constructor(
     }
 
     suspend fun toggleSpeaker(enabled: Boolean): Result<Unit> = runCatching {
-        sdk.ensureClient().media.speaker(enabled)
-        if (_state.value.active?.connected == true) CallAudioController.onConnectedOrRouteChanged(context, enabled)
-        _state.update { s -> s.copy(active = s.active?.copy(speakerEnabled = enabled)) }
+        audioRouteMutex.withLock {
+            val active = _state.value.active
+            val connected = active?.connected == true
+            runCatching { sdk.ensureClient().media.speaker(enabled) }.getOrElse { e ->
+                if (active != null && appliedAudioRouteKey == "${active.callID}|$enabled") appliedAudioRouteKey = ""
+                throw e
+            }
+            if (connected) CallAudioController.onConnectedOrRouteChanged(context, enabled)
+            if (active != null) appliedAudioRouteKey = if (connected) "${active.callID}|$enabled" else ""
+            _state.update { s -> s.copy(active = s.active?.copy(speakerEnabled = enabled)) }
+        }
     }
 
     suspend fun switchCamera(): Result<Unit> = runCatching {
@@ -1245,6 +1293,7 @@ class CallRepository @Inject constructor(
         if (active != null) releaseMediaImmediately(active)
         ringbackCallID = null
         AimSoundPlayer.releaseAll()
+        appliedAudioRouteKey = ""
         CallAudioController.restoreAfterCall(context)
         stopCallService()
         observedRoom = null

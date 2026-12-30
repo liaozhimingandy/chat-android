@@ -64,7 +64,7 @@ data class GroupCallMemberUi(
     val faceURL: String = "",
     val isSelf: Boolean = false,
 ) {
-    val displayName: String get() = nickname.ifBlank { if (isSelf) "我" else userID }
+    val displayName: String get() = nickname.trim().takeIf { it.isNotBlank() && it != userID } ?: if (isSelf) "我" else "成员"
 }
 
 data class GroupCallPickerState(

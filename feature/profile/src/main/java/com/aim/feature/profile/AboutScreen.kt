@@ -2,7 +2,11 @@ package com.aim.feature.profile
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -52,7 +58,7 @@ import com.aim.core.design.components.AimSettingsGroup
 import com.aim.core.design.components.AimTopBar
 
 /**
- * 关于页面：展示应用名称（随构建环境配置，如 AIM测试版 / AIM）、软件版本、构建号、SDK Core 版本与运行环境，
+ * 关于页面：展示应用图标与应用名称（随构建配置）、软件版本、构建号、SDK Core 版本与运行环境，
  * 方便排查线上问题；底部提供「检测版本更新」，按远程 update.json 的字段适配强制/可选更新与跳过版本。
  * 不暴露服务地址等内部配置。
  */
@@ -73,14 +79,17 @@ fun AboutScreen(
     onReopenUpdate: () -> Unit = {},
     onClearUpdateMessage: () -> Unit = {},
 ) {
-    val name = appName.ifBlank { "AIM" }
+    val context = LocalContext.current
+    val appLabel = remember(context) {
+        runCatching { context.packageManager.getApplicationLabel(context.applicationInfo).toString() }.getOrDefault("快聊")
+    }
+    val appIcon = remember(context) { loadAppIconBitmap(context) }
+    val name = appName.ifBlank { appLabel }
     val version = appVersion.ifBlank { "-" }
     val build = buildNumber.ifBlank { "-" }
     val core = sdkCoreVersion.ifBlank { "-" }
-    val context = LocalContext.current
     var openError by remember { mutableStateOf<String?>(null) }
-    // 应用名称来自构建配置（测试环境 "AIM测试版"、生产环境 "AIM"），字数不定：
-    // 图标里按长度自适应字号，避免长名称溢出或挤成两三行。
+    // 应用图标直接取桌面图标（自适应图标也能画），取不到时再回退到名称文字。
     val iconFontSize = when {
         name.length > 6 -> 12.sp
         name.length > 4 -> 14.sp
@@ -94,21 +103,30 @@ fun AboutScreen(
         ) {
             AimSectionCard(modifier = Modifier.padding(bottom = 12.dp)) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(76.dp),
-                    ) {
-                        Box(Modifier.fillMaxSize().padding(4.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = name,
-                                color = MaterialTheme.colorScheme.onPrimary,
-                                fontSize = iconFontSize,
-                                lineHeight = (iconFontSize.value + 2).sp,
-                                fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                            )
+                    if (appIcon != null) {
+                        Image(
+                            bitmap = appIcon.asImageBitmap(),
+                            contentDescription = name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(76.dp),
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(76.dp),
+                        ) {
+                            Box(Modifier.fillMaxSize().padding(4.dp), contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = name,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontSize = iconFontSize,
+                                    lineHeight = (iconFontSize.value + 2).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -291,3 +309,13 @@ private fun launchUpdateUrl(context: Context, url: String): Boolean = runCatchin
     }
     context.startActivity(intent)
 }.isSuccess
+
+/** 取桌面应用图标并转成 Bitmap，用于关于页展示真实 app 图标。 */
+private fun loadAppIconBitmap(context: Context, sizePx: Int = 256): Bitmap? = runCatching {
+    val drawable: Drawable = context.packageManager.getApplicationIcon(context.packageName)
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    drawable.setBounds(0, 0, sizePx, sizePx)
+    drawable.draw(canvas)
+    bitmap
+}.getOrNull()

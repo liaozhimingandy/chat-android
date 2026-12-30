@@ -76,6 +76,22 @@ class SendFailureMessagesTest {
     }
 
     @Test
+    fun blockedByPeer_legacyBlockedStatusCode_stillRecognized() {
+        assertEquals(
+            "你已将对方拉入黑名单，无法发送消息",
+            describeSendFailure(code = -1, rawMessage = "blocked3", peerBlockedByMe = true),
+        )
+        assertEquals(
+            "对方已将你拉入黑名单，无法发送消息",
+            describeSendFailure(code = -1, rawMessage = "blocked3", peerBlockedByMe = false),
+        )
+        assertEquals(
+            "对方已将你拉入黑名单，无法发送消息",
+            describeSendFailure(code = -1, rawMessage = "blocked", peerBlockedByMe = false),
+        )
+    }
+
+    @Test
     fun unrelatedNetworkError_returnsNullForFallbackMapping() {
         assertNull(describeSendFailure(code = 10003, rawMessage = "dial tcp timeout", peerBlockedByMe = false))
     }

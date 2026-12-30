@@ -133,12 +133,7 @@ private fun FriendInvitePreview(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "用户 ID：${user.userID}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // 二维码预览页不展示账号信息 / 用户 ID
                 Spacer(Modifier.height(10.dp))
                 Text(
                     text = "扫描二维码，添加我为 AIM 好友",
