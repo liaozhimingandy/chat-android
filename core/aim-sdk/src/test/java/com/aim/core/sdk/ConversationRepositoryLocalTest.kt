@@ -179,7 +179,7 @@ class ConversationRepositoryLocalTest {
         assertEquals(canonicalID, item.conversationID)
         assertEquals("u_peer_old", item.peerID)
         assertTrue("发件箱里未送达的消息要让消息页显示发送失败", item.failed)
-        assertEquals("发不出去", item.preview)
+        assertEquals("发件箱里未送达的消息要让消息页显示发送失败原因", "发送失败", item.preview)
         coVerify(atLeast = 1) { settings.migrateOutboxConversation(uid, legacyID, canonicalID) }
     }
 }
